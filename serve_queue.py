@@ -156,10 +156,12 @@ class H(BaseHTTPRequestHandler):
                 jo = jd.orders_for_day(dstr)
             except Exception as ex:
                 jo = {"ok": False, "error": str(ex)[:120]}
+            try:
+                po = pdd.orders_for_day(dstr)
+            except Exception as ex:
+                po = {"ok": False, "error": str(ex)[:120]}
             self._json(200, {"date": dstr, "published": pub, "sent": sent,
-                             "jd_orders": jo,
-                             "pdd_orders": {"ok": False,
-                                            "error": "订单接口未授权(10017)，待在拼多多开放平台给应用加订单查询权限"}})
+                             "jd_orders": jo, "pdd_orders": po})
         else:
             self._json(404, {"error": "not found"})
 
