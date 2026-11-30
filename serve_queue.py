@@ -13,6 +13,8 @@ from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import pdd
+
 CN = timezone(timedelta(hours=8))  # 排班时间一律按北京时间，不依赖容器时区
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 TOKEN = os.environ.get("QUEUE_TOKEN", "")
@@ -61,6 +63,8 @@ class H(BaseHTTPRequestHandler):
             self._json(200, {"items": []})
         elif self.path.startswith("/health"):
             self._json(200, {"ok": True})
+        elif self.path.startswith("/pdd-authority"):
+            self._json(200, pdd.authority())
         else:
             self._json(404, {"error": "not found"})
 
@@ -84,6 +88,25 @@ class H(BaseHTTPRequestHandler):
             with (DATA / "sender.log").open("a", encoding="utf-8") as fh:
                 fh.write(body.strip() + "\n")
             self._json(200, {"ok": True})
+        elif self.path.startswith("/pdd-search"):
+            try:
+                q = json.loads(body or "{}")
+                self._json(200, pdd.search(q.get("keyword", "纸巾"), int(q.get("page", 1)), int(q.get("page_size", 5))))
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/convert"):
+            try:
+                q = json.loads(body or "{}")
+                if q.get("platform", "pdd") != "pdd":
+                    self._json(400, {"error": "only pdd for now"})
+                elif q.get("goods_id"):
+                    self._json(200, pdd.convert_goods(q["goods_id"]))
+                elif q.get("url"):
+                    self._json(200, pdd.convert_url(q["url"]))
+                else:
+                    self._json(400, {"error": "need goods_id or url"})
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
         else:
             self._json(404, {"error": "not found"})
 
