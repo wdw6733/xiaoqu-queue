@@ -432,8 +432,13 @@ def orders_for_day(day_str):
         e = s + timedelta(minutes=59, seconds=59)
         page = 1
         while True:
-            data, more = _orders_window(s.strftime("%Y-%m-%d %H:%M:%S"),
-                                        e.strftime("%Y-%m-%d %H:%M:%S"), page)
+            # 折淘客/JD 链路偶发连接重置与 TLS 握手超时（已知毛病），单窗失败重试一次
+            try:
+                data, more = _orders_window(s.strftime("%Y-%m-%d %H:%M:%S"),
+                                            e.strftime("%Y-%m-%d %H:%M:%S"), page)
+            except Exception:
+                data, more = _orders_window(s.strftime("%Y-%m-%d %H:%M:%S"),
+                                            e.strftime("%Y-%m-%d %H:%M:%S"), page)
             rows.extend(data)
             if not more or page >= 10:
                 break
