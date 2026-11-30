@@ -126,3 +126,110 @@ def convert_url(source_url):
     """任意拼多多商品链接转成带 PID 的推广链接"""
     return unwrap(call("pdd.ddk.goods.zs.unit.url.gen",
                        {"source_url": source_url, "pid": PID, "custom_parameters": CUSTOM}))
+
+
+# ---------- 选品（2026-11-30 用户标准：品牌优先、利润厚、口碑好） ----------
+PICK_CATEGORIES = {
+    "母婴": ["纸尿裤", "婴儿面霜"],
+    "日用": ["抽纸", "卷纸"],
+    "家清": ["洗衣液", "洗洁精"],
+    "食品": ["牛奶", "坚果"],
+    "个护": ["洗发水", "沐浴露"],
+    "生鲜": ["鸡蛋", "苹果"],
+    "家居": ["毛巾", "保温杯"],
+    "宠物": ["猫砂", "猫粮"],
+    "数码": ["充电宝", "数据线"],
+}
+PICK_DENY = ["男装", "男鞋", "女鞋", "手机壳", "钢化膜", "螺丝", "钻头", "机油", "香烟", "白酒"]
+PICK_TIER1 = ["清风", "心相印", "维达", "洁柔", "蓝月亮", "立白", "超能", "奥妙", "威露士",
+              "金龙鱼", "福临门", "海天", "李锦记", "三只松鼠", "百草味", "良品铺子", "蒙牛",
+              "伊利", "英氏", "帮宝适", "好奇", "花王", "苏菲", "高洁丝", "云南白药", "佳洁士",
+              "高露洁", "舒肤佳", "清扬", "海飞丝", "潘婷", "美的", "苏泊尔", "九阳", "小熊",
+              "飞科", "飞利浦", "安克", "小米", "得力", "晨光", "南极人", "猫人", "全棉时代"]
+
+
+def _pick_classify(title):
+    if any(k in title for k in PICK_DENY):
+        return None
+    for cat, kws in PICK_CATEGORIES.items():
+        if any(k in title for k in kws):
+            return cat
+    return None
+
+
+def _pick_sales(g):
+    s = str(g.get("sales_tip") or "0")
+    try:
+        return float(s.replace("万", "")) * (10000 if "万" in s else 1)
+    except ValueError:
+        return 0.0
+
+
+def _pick_eval(g):
+    title = g.get("goods_name") or ""
+    cat = _pick_classify(title)
+    if not cat:
+        return None
+    brand = (g.get("brand_name") or "").strip()
+    if not brand:
+        return None
+    if g.get("desc_txt") == "低":
+        return None
+    price = (g.get("min_group_price") or 0) / 100.0
+    coupon = (g.get("coupon_price") or 0) / 100.0
+    final = price - coupon
+    if not (5 <= final <= 199):
+        return None
+    rate = (g.get("promotion_rate") or 0) / 1000.0
+    commission = final * rate
+    if rate < 0.08 and commission < 1.0:
+        return None
+    sales = _pick_sales(g)
+    s = 50.0
+    s += min(rate * 120, 30)
+    s += min(commission * 4, 20)
+    if brand in PICK_TIER1:
+        s += 15
+    if g.get("desc_txt") == "高":
+        s += 8
+    if g.get("lgst_txt") == "高":
+        s += 4
+    if sales >= 10000:
+        s += 10
+    elif sales >= 1000:
+        s += 6
+    elif sales < 100:
+        s -= 8
+    if coupon >= 5:
+        s += 5
+    return {"score": round(s, 1), "category": cat, "brand": brand, "title": title,
+            "price": price, "coupon": coupon, "final": round(final, 2),
+            "rate_pct": round(rate * 100, 1), "commission": round(commission, 2),
+            "sales": int(sales), "goods_sign": g.get("goods_sign"),
+            "goods_id": g.get("goods_id")}
+
+
+def picks(limit=10):
+    pool = {}
+    try:
+        rec = recommend(1, 10)
+        for g in rec.get("list") or []:
+            pool[g["goods_sign"]] = g
+    except Exception:
+        pass
+    for kws in PICK_CATEGORIES.values():
+        for kw in kws:
+            try:
+                r = search(kw, 1, 10)
+            except Exception:
+                continue
+            for g in r.get("goods_list") or []:
+                if g.get("goods_sign"):
+                    pool[g["goods_sign"]] = g
+    scored = []
+    for g in pool.values():
+        ev = _pick_eval(g)
+        if ev:
+            scored.append(ev)
+    scored.sort(key=lambda x: -x["score"])
+    return {"candidates": len(pool), "passed": len(scored), "picks": scored[:limit]}
