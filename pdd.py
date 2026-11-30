@@ -404,6 +404,49 @@ def extract_spec(title):
     return " · ".join(frags[:3])
 
 
+# 查券引导尾巴（2026-11-30 21:41 用户拍板，学京生活群的自助入口尾巴）：
+# 每条帖子都给查券机器人露脸，培养邻居发链接查券的习惯。群内查券已上线（v6），
+# 私聊同样可用，所以文案写「发群里或发我」。
+FOOTER = "🔍 查别的优惠：把商品链接发群里或发我，机器人秒回券价。"
+
+_COUNT_RE = re.compile(r"(\d+)\s*(支|袋|瓶|盒|包|片|卷|个|条|罐|提|双|只|枚|粒|颗|张|套|件)")
+_PREFER_NOUN = ("包", "袋", "瓶", "盒", "支", "罐", "提", "条", "卷", "个")
+_COMBO_N_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:ml|毫升|g|克|斤)\s*[×xX*]\s*(\d+)\s*(瓶|包|袋|盒|罐|支|个|提)?")
+_JIN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(斤|kg|公斤|千克)")
+
+
+def unit_price_line(title, final):
+    """折合单价行（2026-11-30 21:41 用户拍板，学京生活群「折8.4元/袋」的算账行）。
+    从标题解析件数/重量，用券后价算折合价；算不出或不划算就不加，绝不编造。"""
+    try:
+        final = float(final or 0)
+    except Exception:
+        return ""
+    if final <= 0:
+        return ""
+    t = title or ""
+    m = _COMBO_N_RE.search(t)
+    if m and int(m.group(1)) >= 2:
+        per = final / int(m.group(1))
+        if 0.1 <= per < final:
+            return "🔴 折 ¥%.2f/%s" % (per, m.group(2) or "件")
+    cands = [(int(n), u) for n, u in _COUNT_RE.findall(t) if int(n) >= 2]
+    if cands:
+        pref = [c for c in cands if c[1] in _PREFER_NOUN]
+        n, u = (pref or cands)[0]
+        per = final / n
+        if 0.1 <= per < final:
+            return "🔴 折 ¥%.2f/%s" % (per, u)
+    m = _JIN_RE.search(t)
+    if m:
+        jin = float(m.group(1)) * (1 if m.group(2) == "斤" else 2)
+        if jin >= 2:
+            per = final / jin
+            if 0.1 <= per < final:
+                return "🔴 折 ¥%.2f/斤" % per
+    return ""
+
+
 def make_copy(p, short_url):
     title = (p.get("title") or "")[:42]
     lines = [title]
@@ -414,9 +457,12 @@ def make_copy(p, short_url):
         lines.append("拼单价 ¥%.2f，券后 ¥%.2f，品牌店发货。" % (p["price"], p["final"]))
     else:
         lines.append("拼单价 ¥%.2f，品牌店发货，家里正缺的可以下手。" % p["final"])
+    unit = unit_price_line(p.get("title") or "", p.get("final") or 0)
+    if unit:
+        lines.append(unit)
     lines.append("点链接打开拼多多下单 👇")
     lines.append(short_url)
-    lines.append("买前拿不准，把链接发我，免费帮你查券。")
+    lines.append(FOOTER)
     return "\n".join(lines)
 
 
