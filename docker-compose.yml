@@ -11,5 +11,7 @@ services:
       - PDD_CLIENT_ID=${PDD_CLIENT_ID:-}
       - PDD_CLIENT_SECRET=${PDD_CLIENT_SECRET:-}
       - PDD_PID=${PDD_PID:-}
+      - ZHETAOKE_APPKEY=${ZHETAOKE_APPKEY:-}
+      - JD_UNION_ID=${JD_UNION_ID:-2032513760}
     volumes:
       - ./data:/data
