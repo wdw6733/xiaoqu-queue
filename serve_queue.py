@@ -38,7 +38,8 @@ def to_items(raw, day):
                 send_at = datetime(day.year, day.month, day.day, int(m.group(1)), int(m.group(2)), tzinfo=CN).isoformat()
             else:  # 事件驱动：没给时间 = 立即发（整秒，勿带小数）
                 send_at = datetime.now(CN).replace(microsecond=0).isoformat()
-        items.append({"id": e.get("key", ""), "sendAt": send_at, "text": e.get("copy", "")})
+        items.append({"id": e.get("key", ""), "sendAt": send_at, "text": e.get("copy", ""),
+                      "imageUrl": e.get("image_url", "")})
     return {"items": [i for i in items if i["id"] and i["text"]]}
 
 
