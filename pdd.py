@@ -213,7 +213,7 @@ def picks(limit=10):
     pool = {}
     try:
         rec = recommend(1, 10)
-        for g in rec.get("list") or []:
+        for g in (rec.get("data") or {}).get("list") or []:
             pool[g["goods_sign"]] = g
     except Exception:
         pass
@@ -223,7 +223,7 @@ def picks(limit=10):
                 r = search(kw, 1, 10)
             except Exception:
                 continue
-            for g in r.get("goods_list") or []:
+            for g in (r.get("data") or {}).get("goods_list") or []:
                 if g.get("goods_sign"):
                     pool[g["goods_sign"]] = g
     scored = []
