@@ -27,6 +27,43 @@ def queue_path(d=None):
     return DATA / ("queue-" + (d or datetime.now(CN).date()).isoformat() + ".json")
 
 
+def _load_raw_queue():
+    f = queue_path()
+    if f.exists():
+        try:
+            raw = json.loads(f.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, list) else []
+        except Exception:
+            return []
+    return []
+
+
+def _sent_today():
+    """今日已发条数：数 sender.log 里北京时间今天的 sent 回执"""
+    f = DATA / "sender.log"
+    if not f.exists():
+        return 0
+    today = datetime.now(CN).date()
+    n = 0
+    try:
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                j = json.loads(line)
+            except Exception:
+                continue
+            if j.get("status") != "sent" or not j.get("at"):
+                continue
+            try:
+                at = datetime.fromisoformat(str(j["at"]).replace("Z", "+00:00"))
+                if at.astimezone(CN).date() == today:
+                    n += 1
+            except Exception:
+                continue
+    except Exception:
+        return 0
+    return n
+
+
 def to_items(raw, day):
     items = []
     for e in raw if isinstance(raw, list) else []:
@@ -65,6 +102,8 @@ class H(BaseHTTPRequestHandler):
             self._json(200, {"items": []})
         elif self.path.startswith("/health"):
             self._json(200, {"ok": True})
+        elif self.path.startswith("/queue-raw"):
+            self._json(200, {"entries": _load_raw_queue()})
         elif self.path.startswith("/pdd-authority"):
             self._json(200, pdd.authority())
         else:
@@ -124,9 +163,36 @@ class H(BaseHTTPRequestHandler):
             try:
                 q = json.loads(body or "{}")
                 res = pdd.publish(int(q.get("limit", 3)))
-                queue_path().write_text(json.dumps(res["entries"], ensure_ascii=False), encoding="utf-8")
-                self._json(200, {"saved": res["published"],
-                                 "titles": [e["title"][:24] for e in res["entries"]]})
+                raw = _load_raw_queue()
+                have = {e.get("key") for e in raw}
+                added = [e for e in res["entries"] if e.get("key") not in have]
+                raw.extend(added)
+                queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+                self._json(200, {"saved": len(added), "total": len(raw),
+                                 "titles": [e["title"][:24] for e in added]})
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/merge-deals"):
+            try:
+                q = json.loads(body or "{}")
+                items = q.get("items") or []
+                raw = _load_raw_queue()
+                merged_today = sum(1 for e in raw if e.get("source") == "deal-merge")
+                allow = max(0, 8 - merged_today)
+                if allow == 0:
+                    self._json(200, {"ok": True, "queued": [], "note": "合并今日已达 8 条上限"})
+                    return
+                queued_signs = set()
+                for e in raw:
+                    k = e.get("key", "")
+                    if "-" in k:
+                        queued_signs.add(k.split("-", 1)[1])
+                new_entries, report = pdd.merge_deals(
+                    items, queued_signs, _sent_today(), len(raw), max_new=min(3, allow))
+                raw.extend(new_entries)
+                queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+                self._json(200, {"ok": True, "added": len(new_entries),
+                                 "total": len(raw), "report": report})
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
         elif self.path.startswith("/pdd-picks"):
