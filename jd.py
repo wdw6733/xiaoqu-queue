@@ -370,6 +370,74 @@ def image_for_title(title):
     return best_url
 
 
+# ---------- 京东订单统计（2026-11-30 晚建：每日战报用） ----------
+# 接口：折淘客透传 jd.union.open.order.row.query（订单行查询，不在权限组里），
+# 端点 open_jing_union_openz_order_row_query.ashx（折淘客文档里就是 openz，别"纠正"）。
+# 需要主人自己的京东应用 appKey+appSecret（环境变量 JD_APP_KEY/JD_APP_SECRET）。
+# 单次查询窗口 ≤1 小时，按下单时间(type=1)逐小时拉全天。
+# validCode 16=已付款、17=已完成计为有效单；其余只计数、不计金额。
+
+JD_APP_KEY = os.environ.get("JD_APP_KEY", "")
+JD_APP_SECRET = os.environ.get("JD_APP_SECRET", "")
+ORDERS_API = "open_jing_union_openz_order_row_query.ashx"
+
+
+def _orders_window(start, end, page=1):
+    outer = _ztk_get(ORDERS_API, {
+        "appkey": APPKEY, "jd_app_key": JD_APP_KEY, "jd_app_secret": JD_APP_SECRET,
+        "pageIndex": str(page), "pageSize": "500", "type": "1",
+        "startTime": start, "endTime": end})
+    body = outer.get("jd_union_open_order_row_query_response") or {}
+    qr = body.get("queryResult")
+    if isinstance(qr, str):
+        try:
+            qr = json.loads(qr or "{}")
+        except Exception:
+            qr = {}
+    qr = qr or {}
+    if str(qr.get("code")) != "200":
+        raise RuntimeError("orders code %s %s" % (qr.get("code"), qr.get("message")))
+    data = qr.get("data") or []
+    if isinstance(data, dict):
+        data = [data]
+    return data, str(qr.get("hasMore")).lower() == "true"
+
+
+def orders_for_day(day_str):
+    """day_str: YYYY-MM-DD（北京时间）。返回当日京东订单汇总。"""
+    if not JD_APP_KEY or not JD_APP_SECRET:
+        return {"ok": False, "error": "JD_APP_KEY/JD_APP_SECRET 未配置"}
+    if not configured():
+        return {"ok": False, "error": "zhetaoke appkey not configured"}
+    from datetime import datetime, timedelta
+    day = datetime.fromisoformat(day_str)
+    rows = []
+    for h in range(24):
+        s = day + timedelta(hours=h)
+        e = s + timedelta(minutes=59, seconds=59)
+        page = 1
+        while True:
+            data, more = _orders_window(s.strftime("%Y-%m-%d %H:%M:%S"),
+                                        e.strftime("%Y-%m-%d %H:%M:%S"), page)
+            rows.extend(data)
+            if not more or page >= 10:
+                break
+            page += 1
+    valid = [r for r in rows if str(r.get("validCode")) in ("16", "17")]
+    order_ids = {r.get("orderId") for r in valid if r.get("orderId")}
+    gmv = round(sum(float(r.get("estimateCosPrice") or 0) for r in valid), 2)
+    fee = round(sum(float(r.get("estimateFee") or 0) for r in valid), 2)
+    by_sku = {}
+    for r in valid:
+        name = (r.get("skuName") or "")[:24]
+        if name:
+            by_sku[name] = by_sku.get(name, 0) + 1
+    top = sorted(by_sku.items(), key=lambda kv: -kv[1])[:5]
+    return {"ok": True, "rows": len(rows), "orders": len(order_ids), "gmv": gmv,
+            "fee_est": fee, "aov": round(gmv / len(order_ids), 2) if order_ids else 0,
+            "top": [{"name": k, "orders": v} for k, v in top]}
+
+
 def merge_deals_jd(items, queued_keys, sent_today, queued_total, max_new=3):
     """羊毛合并·京东版（2026-11-30 19:14 用户要求）：折扣扫描命中 → 京东同款 →
     转链进群队列。与 pdd.merge_deals 同一套同款判定（同品牌+核心品类词必中+
