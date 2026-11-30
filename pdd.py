@@ -50,6 +50,19 @@ def unwrap(resp):
     return {"ok": False, "error_msg": "unexpected response", "raw": resp}
 
 
+def pid_query(page=1, page_size=10):
+    """查本应用名下的推广位（网页后台建的 PID 未必归属到应用）"""
+    return unwrap(call("pdd.ddk.goods.pid.query",
+                       {"page": str(page), "page_size": str(page_size)}))
+
+
+def pid_generate(number=1, name="小区群主位"):
+    """用应用身份新建推广位（归属本 client 的 PID 可能自动完成备案关联）"""
+    return unwrap(call("pdd.ddk.goods.pid.generate",
+                       {"number": str(number), "p_id_name_list": json.dumps([name]),
+                        "media_id": "11428737438"}))
+
+
 def auth_link(goods_sign):
     """未授权时用 generate_authority_url=true 生成授权链接（推手点开确认即完成授权备案）"""
     return unwrap(call("pdd.ddk.goods.promotion.url.generate",
