@@ -95,6 +95,12 @@ class H(BaseHTTPRequestHandler):
                 self._json(200, pdd.recommend(int(q.get("page", 1)), int(q.get("page_size", 10))))
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/pdd-auth-link"):
+            try:
+                q = json.loads(body or "{}")
+                self._json(200, pdd.auth_link(q.get("goods_sign", "")))
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
         elif self.path.startswith("/pdd-rp-link"):
             self._json(200, pdd.rp_auth_link())
         elif self.path.startswith("/pdd-media-bind"):
