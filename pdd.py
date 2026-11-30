@@ -50,6 +50,14 @@ def unwrap(resp):
     return {"ok": False, "error_msg": "unexpected response", "raw": resp}
 
 
+def rp_auth_link():
+    """生成授权备案链接（QA218 官方流程第 2 步）：推手打开链接登录确认授权后，备案即完成"""
+    return unwrap(call("pdd.ddk.oauth.rp.prom.url.generate",
+                       {"p_id_list": json.dumps([PID]), "custom_parameters": CUSTOM,
+                        "generate_short_url": "true", "generate_schema_url": "false",
+                        "generate_we_app": "false"}))
+
+
 def media_bind(media_id):
     """把主 PID 批量绑定到已备案的媒体 ID"""
     return unwrap(call("pdd.ddk.pid.mediaid.bind",
