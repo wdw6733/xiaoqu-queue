@@ -185,8 +185,10 @@ def _pick_eval(g):
     sales = _pick_sales(g)
     premium = final > 79
     if premium:
-        # 高客单通道（80–200）：只放行性价比特别好的——大券 + 高销量验证 + 有佣金
-        if not (coupon >= 15 or (final > 0 and coupon / final >= 0.12)):
+        # 高客单通道（80–200）：只放行性价比特别好的——大券或直降3成 + 高销量验证 + 有佣金
+        normal = (g.get("min_normal_price") or 0) / 100.0
+        deep_cut = normal > 0 and final <= normal * 0.7
+        if not (coupon >= 15 or (final > 0 and coupon / final >= 0.12) or deep_cut):
             return None
         if sales < 3000:
             return None
