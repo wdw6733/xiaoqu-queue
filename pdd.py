@@ -245,9 +245,10 @@ def _pick_eval(g):
     if final < 5 or final > 200:
         return None
     sales = _pick_sales(g)
-    premium = final > 79
+    premium = final > 100
     if premium:
-        # 高客单通道（80–200）：只放行性价比特别好的——大券或直降3成 + 高销量验证 + 有佣金
+        # 高客单通道（100–200）：只放行性价比特别好的——大券或直降3成 + 高销量验证 + 有佣金
+        # （2026-11-30 19:14 用户定：200 以内都可以，80/100 以内为主——80–100 回到普通门槛）
         normal = (g.get("min_normal_price") or 0) / 100.0
         deep_cut = normal > 0 and final <= normal * 0.7
         if not (coupon >= 15 or (final > 0 and coupon / final >= 0.12) or deep_cut):
@@ -265,6 +266,8 @@ def _pick_eval(g):
         s += min(coupon / final * 100, 18) if final > 0 else 0  # 券越深性价比越突出
     elif 9.9 <= final <= 49.9:
         s += 12  # 黄金价格带：随手下单无压力
+    elif final <= 100:
+        s += 6  # 主力带上沿（50–100）：日常大件可接受
     if any(k in title for k in ("整箱", "囤货", "大桶", "24斤", "20斤", "10kg", "10斤装")):
         s -= 10  # 囤货大包装扣分（小规格同款优先）
     s += min(rate * 120, 30)
