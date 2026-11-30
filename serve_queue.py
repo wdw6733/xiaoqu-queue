@@ -5,6 +5,7 @@ POST /queue-today.json  -> 发布端（流水线）推送当天队列原始 JSON
 POST /sender-report     -> 发送端回执，追加写 /data/sender.log
 队列原始条目字段（流水线产出）：key/title/category/score/slot("午市 12:00")/promo_url/copy
 只绑局域网使用，不要暴露公网。
+build: 2026-11-30 v3（media-bind 路由）
 """
 import json
 import os
