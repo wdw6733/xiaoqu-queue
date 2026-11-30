@@ -375,8 +375,14 @@ def merge_deals_jd(items, queued_keys, sent_today, queued_total, max_new=3):
         if not title:
             continue
         report["considered"] += 1
-        if not pdd._pick_classify(title):
+        deal_cat = pdd._pick_classify(title)
+        if not deal_cat:
             report["skipped"].append(title[:20] + "：非小区品类")
+            continue
+        if deal_cat == "生鲜":
+            # 2026-11-30 19:24 用户提醒：什么值得买等平台监控的是全国羊毛，
+            # 京东生鲜区域供货不稳、兰州常无货——生鲜不走京东合并通道。
+            report["skipped"].append(title[:20] + "：生鲜不走京东合并（兰州供货不稳）")
             continue
         deal_brand = next((b for b in pdd.PICK_TIER1 if b in title), "")
         kw = pdd._deal_keyword(title)
@@ -403,6 +409,8 @@ def merge_deals_jd(items, queued_keys, sent_today, queued_total, max_new=3):
             ev = _jd_eval(g)
             if not ev:
                 continue
+            if ev["category"] == "生鲜" or ev["sales"] < 100:
+                continue  # 同上：区域品/低销量品无法证明兰州有货，不进群
             gname = g.get("skuName") or ""
             if deal_brand and deal_brand not in gname and deal_brand != ev["brand"]:
                 continue
