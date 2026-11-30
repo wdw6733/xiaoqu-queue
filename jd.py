@@ -310,9 +310,12 @@ def make_copy(p, short_url):
         lines.append("京东价 ¥%.2f，券后 ¥%.2f，京东发货。" % (p["price"], p["final"]))
     else:
         lines.append("京东价 ¥%.2f，京东发货，家里正缺的可以下手。" % p["final"])
+    unit = pdd.unit_price_line(p.get("title") or "", p.get("final") or 0)
+    if unit:
+        lines.append(unit)
     lines.append("点链接打开京东下单 👇")
     lines.append(short_url)
-    lines.append("买前拿不准，把链接发我，免费帮你查券。")
+    lines.append(pdd.FOOTER)
     return "\n".join(lines)
 
 
