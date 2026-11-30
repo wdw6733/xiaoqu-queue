@@ -257,3 +257,62 @@ def picks(limit=10):
             scored.append(ev)
     scored.sort(key=lambda x: -x["score"])
     return {"candidates": len(pool), "passed": len(scored), "picks": scored[:limit]}
+
+
+# ---------- 文案（2026-11-30 定版：无【邻居捡漏】前缀；带规格行，价格不用点开看） ----------
+_SPEC_COMBO = re.compile(r"\d+(?:\.\d+)?\s*(?:斤|公斤|千克|克|kg|g|ml|毫升|升)\s*[×xX*]\s*\d+\s*(?:包|瓶|抽|片|个|盒|袋|支|卷|罐|提)?|\d+\s*[×xX*]\s*\d+\s*(?:包|瓶|抽|片|个|盒|袋|支|卷|罐|提)")
+_SPEC_ONE = re.compile(r"\d+(?:\.\d+)?\s*(?:斤|公斤|千克|克|kg|ml|毫升|升|抽|包|瓶|片|枚|个|盒|袋|支|卷|提|双|只|件|粒|颗|张|罐|桶)")
+
+
+def extract_spec(title):
+    frags = []
+    rest = title or ""
+    for m in _SPEC_COMBO.finditer(rest):
+        frags.append(re.sub(r"\s+", "", m.group(0)))
+    if frags:
+        rest = _SPEC_COMBO.sub(" ", rest)
+    for m in _SPEC_ONE.finditer(rest):
+        f = re.sub(r"\s+", "", m.group(0))
+        if f not in frags:
+            frags.append(f)
+        if len(frags) >= 3:
+            break
+    return " · ".join(frags[:3])
+
+
+def make_copy(p, short_url):
+    title = (p.get("title") or "")[:42]
+    lines = [title]
+    spec = extract_spec(p.get("title") or "")
+    if spec:
+        lines.append("规格：" + spec)
+    if p.get("coupon", 0) >= 3:
+        lines.append("拼单价 ¥%.2f，券后 ¥%.2f，品牌店发货。" % (p["price"], p["final"]))
+    else:
+        lines.append("拼单价 ¥%.2f，品牌店发货，家里正缺的可以下手。" % p["final"])
+    lines.append("点链接打开拼多多下单 👇")
+    lines.append(short_url)
+    lines.append("买前拿不准，把链接发我，免费帮你查券。")
+    return "\n".join(lines)
+
+
+def publish(limit=3):
+    """选品 → 转链 → 新文案 → 队列条目（服务端一键发布）。"""
+    r = picks(limit)
+    entries = []
+    for p in r.get("picks") or []:
+        try:
+            cv = convert_goods_sign(p["goods_sign"])
+        except Exception:
+            continue
+        lst = ((cv.get("data") or {}).get("goods_promotion_url_list")) or []
+        if not lst:
+            continue
+        short = lst[0].get("mobile_short_url") or lst[0].get("short_url")
+        if not short:
+            continue
+        entries.append({"key": "pdd-" + str(p["goods_sign"])[:16], "title": p["title"],
+                        "category": p["category"], "score": p["score"], "promo_url": short,
+                        "convert_status": "pdd-live", "needs_price_check": False,
+                        "copy": make_copy(p, short), "image_url": p.get("image_url", "")})
+    return {"ok": True, "published": len(entries), "entries": entries}
