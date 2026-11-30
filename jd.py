@@ -324,6 +324,8 @@ def publish(limit=3):
     for p in r.get("picks") or []:
         if len(entries) >= limit:
             break
+        if not p.get("image_url"):
+            continue  # 无图不发（2026-11-30 19:41 用户截图：手挑两件无图裸发，定为硬规矩）
         material = p.get("material_url") or ""
         if material and not material.startswith("http"):
             material = "https://" + material
@@ -345,6 +347,27 @@ def publish(limit=3):
         from datetime import datetime, timedelta, timezone
         pdd.signs_record(used, datetime.now(timezone(timedelta(hours=8))).date().isoformat())
     return {"ok": True, "published": len(entries), "entries": entries}
+
+
+def image_for_title(title):
+    """按标题找同款主图（手挑商品补图用）。注意：京东联盟 API 自 2024-12-03 起
+    不再支持用京东 SKUID 入参查询（skuIds 返回 code 411），只能按关键词找同款。"""
+    import pdd
+    kw = pdd._deal_keyword(title or "")
+    if not kw:
+        return ""
+    try:
+        cands = goods_query(kw, 1, 20)
+    except Exception:
+        return ""
+    best_url, best_sim = "", 0.3
+    for g in cands:
+        sim = pdd._title_sim(title, g.get("skuName") or "")
+        if sim > best_sim:
+            imgs = ((g.get("imageInfo") or {}).get("imageList") or [])
+            if imgs:
+                best_url, best_sim = imgs[0].get("url") or "", sim
+    return best_url
 
 
 def merge_deals_jd(items, queued_keys, sent_today, queued_total, max_new=3):
@@ -411,6 +434,8 @@ def merge_deals_jd(items, queued_keys, sent_today, queued_total, max_new=3):
                 continue
             if ev["category"] == "生鲜" or ev["sales"] < 100:
                 continue  # 同上：区域品/低销量品无法证明兰州有货，不进群
+            if not ev["image_url"]:
+                continue  # 无图不发（同 publish）
             gname = g.get("skuName") or ""
             if deal_brand and deal_brand not in gname and deal_brand != ev["brand"]:
                 continue
