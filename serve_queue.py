@@ -178,7 +178,7 @@ class H(BaseHTTPRequestHandler):
                 q = json.loads(body or "{}")
                 items = q.get("items") or []
                 raw = _load_raw_queue()
-                merged_today = sum(1 for e in raw if e.get("source") == "deal-merge")
+                merged_today = sum(1 for e in raw if e.get("source") in ("deal-merge", "deal-merge-jd"))
                 allow = max(0, 8 - merged_today)
                 if allow == 0:
                     self._json(200, {"ok": True, "queued": [], "note": "合并今日已达 8 条上限"})
@@ -191,9 +191,18 @@ class H(BaseHTTPRequestHandler):
                 new_entries, report = pdd.merge_deals(
                     items, queued_signs, _sent_today(), len(raw), max_new=min(3, allow))
                 raw.extend(new_entries)
+                # 京东版合并（2026-11-30 19:14 用户要求）：同一批羊毛命中再去京东找同款，
+                # 与拼多多合并共享单次 ≤3、合并日 ≤8 的额度。
+                jd_entries, jd_report = [], None
+                room = min(3 - len(new_entries), allow - len(new_entries))
+                if room > 0:
+                    queued_keys = {e.get("key", "") for e in raw}
+                    jd_entries, jd_report = jd.merge_deals_jd(
+                        items, queued_keys, _sent_today(), len(raw), max_new=room)
+                    raw.extend(jd_entries)
                 queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-                self._json(200, {"ok": True, "added": len(new_entries),
-                                 "total": len(raw), "report": report})
+                self._json(200, {"ok": True, "added": len(new_entries) + len(jd_entries),
+                                 "total": len(raw), "report": report, "jd_report": jd_report})
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
         elif self.path.startswith("/pdd-picks"):
