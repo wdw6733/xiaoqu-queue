@@ -9,10 +9,11 @@ POST /sender-report     -> 发送端回执，追加写 /data/sender.log
 import json
 import os
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+CN = timezone(timedelta(hours=8))  # 排班时间一律按北京时间，不依赖容器时区
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 TOKEN = os.environ.get("QUEUE_TOKEN", "")
 PORT = int(os.environ.get("PORT", "8899"))
@@ -20,7 +21,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 
 
 def queue_path(d=None):
-    return DATA / ("queue-" + (d or date.today()).isoformat() + ".json")
+    return DATA / ("queue-" + (d or datetime.now(CN).date()).isoformat() + ".json")
 
 
 def to_items(raw, day):
@@ -28,7 +29,7 @@ def to_items(raw, day):
     for e in raw if isinstance(raw, list) else []:
         m = re.search(r"(\d{1,2}):(\d{2})", e.get("slot", ""))
         hh, mm = (int(m.group(1)), int(m.group(2))) if m else (12, 0)
-        send_at = datetime(day.year, day.month, day.day, hh, mm).astimezone().isoformat()
+        send_at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=CN).isoformat()
         items.append({"id": e.get("key", ""), "sendAt": send_at, "text": e.get("copy", "")})
     return {"items": [i for i in items if i["id"] and i["text"]]}
 
@@ -47,7 +48,7 @@ class H(BaseHTTPRequestHandler):
             f = queue_path()
             if f.exists():
                 try:
-                    self._json(200, to_items(json.loads(f.read_text(encoding="utf-8")), date.today()))
+                    self._json(200, to_items(json.loads(f.read_text(encoding="utf-8")), datetime.now(CN).date()))
                     return
                 except Exception as ex:
                     self._json(500, {"error": str(ex)})
