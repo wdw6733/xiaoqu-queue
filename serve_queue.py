@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import jd
 import pdd
 
 CN = timezone(timedelta(hours=8))  # 排班时间一律按北京时间，不依赖容器时区
@@ -204,8 +205,11 @@ class H(BaseHTTPRequestHandler):
         elif self.path.startswith("/convert"):
             try:
                 q = json.loads(body or "{}")
-                if q.get("platform", "pdd") != "pdd":
-                    self._json(400, {"error": "only pdd for now"})
+                if q.get("platform", "pdd") == "jd":
+                    if q.get("url"):
+                        self._json(200, jd.convert(jd.extract_material(q["url"])))
+                    else:
+                        self._json(400, {"error": "jd convert needs url (3.cn share link or kouling)"})
                 elif q.get("goods_sign"):
                     self._json(200, pdd.convert_goods_sign(q["goods_sign"]))
                 elif q.get("goods_id"):
@@ -220,9 +224,8 @@ class H(BaseHTTPRequestHandler):
             try:
                 q = json.loads(body or "{}")
                 u = (q.get("url") or "").strip()
-                if "jd.com" in u:
-                    self._json(200, {"ok": True, "platform": "jd", "status": "pending",
-                                     "reply": "京东查券还在开通中（预计 12 月 5 日就好），先发拼多多的链接给我，马上帮你查 😊"})
+                if "jd.com" in u or "3.cn" in u:
+                    self._json(200, jd.coupon_check(u))
                 elif "pinduoduo.com" in u or "yangkeduo.com" in u:
                     self._json(200, pdd.coupon_check(u))
                 elif u:
