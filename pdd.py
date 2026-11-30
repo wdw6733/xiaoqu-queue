@@ -151,6 +151,8 @@ PICK_TIER1 = ["清风", "心相印", "维达", "洁柔", "蓝月亮", "立白", 
 def _pick_classify(title):
     if any(k in title for k in PICK_DENY):
         return None
+    if any(k in title for k in ("数据线", "充电线", "快充", "充电器", "充电宝")):
+        return "数码"  # 「苹果数据线」别误判成生鲜水果
     for cat, kws in PICK_CATEGORIES.items():
         if any(k in title for k in kws):
             return cat
@@ -171,7 +173,7 @@ def _pick_eval(g):
     if not cat:
         return None
     brand = (g.get("brand_name") or "").strip()
-    if not brand:
+    if not brand or brand in ("无品牌", "无注册商标", "其他", "其它"):
         return None
     if g.get("desc_txt") == "低":
         return None
@@ -202,6 +204,8 @@ def _pick_eval(g):
         s += 10
     elif sales >= 1000:
         s += 6
+    elif sales < 50:
+        s -= 20  # 几乎没人买，口碑未验证，重扣
     elif sales < 100:
         s -= 8
     if coupon >= 10:
