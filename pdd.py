@@ -180,15 +180,26 @@ def _pick_eval(g):
     price = (g.get("min_group_price") or 0) / 100.0
     coupon = (g.get("coupon_price") or 0) / 100.0
     final = price - coupon
-    if not (5 <= final <= 79):
-        return None  # 客单价硬顶 79：邻里随手买的价格带，不推高价囤货装
+    if final < 5 or final > 200:
+        return None
+    sales = _pick_sales(g)
+    premium = final > 79
+    if premium:
+        # 高客单通道（80–200）：只放行性价比特别好的——大券 + 高销量验证 + 有佣金
+        if not (coupon >= 15 or (final > 0 and coupon / final >= 0.12)):
+            return None
+        if sales < 3000:
+            return None
     rate = (g.get("promotion_rate") or 0) / 1000.0
     commission = final * rate
     if rate < 0.08 and commission < 0.5:
         return None
-    sales = _pick_sales(g)
+    if premium and rate < 0.05:
+        return None
     s = 50.0
-    if 9.9 <= final <= 49.9:
+    if premium:
+        s += min(coupon / final * 100, 18) if final > 0 else 0  # 券越深性价比越突出
+    elif 9.9 <= final <= 49.9:
         s += 12  # 黄金价格带：随手下单无压力
     if any(k in title for k in ("整箱", "囤货", "大桶", "24斤", "20斤", "10kg", "10斤装")):
         s -= 10  # 囤货大包装扣分（小规格同款优先）
@@ -216,7 +227,8 @@ def _pick_eval(g):
             "price": price, "coupon": coupon, "final": round(final, 2),
             "rate_pct": round(rate * 100, 1), "commission": round(commission, 2),
             "sales": int(sales), "goods_sign": g.get("goods_sign"),
-            "goods_id": g.get("goods_id")}
+            "goods_id": g.get("goods_id"), "premium": premium,
+            "image_url": g.get("goods_thumbnail_url") or g.get("image_url") or ""}
 
 
 def picks(limit=10):
