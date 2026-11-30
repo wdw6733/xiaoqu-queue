@@ -119,6 +119,8 @@ class H(BaseHTTPRequestHandler):
                 self._json(200, pdd.search(q.get("keyword", "纸巾"), int(q.get("page", 1)), int(q.get("page_size", 5))))
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/pdd-picks"):
+            self._json(200, pdd.picks(int(body.get("limit") or 10)))
         elif self.path.startswith("/convert"):
             try:
                 q = json.loads(body or "{}")
