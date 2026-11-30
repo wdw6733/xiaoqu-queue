@@ -204,8 +204,9 @@ def _jd_eval(g):
     commission = round(final * rate, 2)
     if rate < 0.08 and commission < 0.5:
         return None
-    premium = final > 79
+    premium = final > 100
     if premium:
+        # 高客单通道（100–200）与拼多多同规（2026-11-30 19:14 用户定：200 内可、80/100 内为主）
         if not (coupon >= 15 or (final > 0 and coupon / final >= 0.12) or final <= price * 0.7):
             return None
         if orders < 500:
@@ -217,6 +218,8 @@ def _jd_eval(g):
         s += min(coupon / final * 100, 18) if final > 0 else 0
     elif 9.9 <= final <= 49.9:
         s += 12
+    elif final <= 100:
+        s += 6
     if any(k in title for k in ("整箱", "囤货", "大桶", "24斤", "20斤", "10kg", "10斤装")):
         s -= 10
     s += min(rate * 120, 30)
@@ -342,3 +345,119 @@ def publish(limit=3):
         from datetime import datetime, timedelta, timezone
         pdd.signs_record(used, datetime.now(timezone(timedelta(hours=8))).date().isoformat())
     return {"ok": True, "published": len(entries), "entries": entries}
+
+
+def merge_deals_jd(items, queued_keys, sent_today, queued_total, max_new=3):
+    """羊毛合并·京东版（2026-11-30 19:14 用户要求）：折扣扫描命中 → 京东同款 →
+    转链进群队列。与 pdd.merge_deals 同一套同款判定（同品牌+核心品类词必中+
+    男女/儿童守卫+相似度下限+规格优先），数据源换成京东商品查询。
+    queued_keys 传队列里已有的完整 entry key 集合。返回 (new_entries, report)。"""
+    import pdd
+    import time
+    from datetime import datetime, timedelta, timezone
+    _cn = timezone(timedelta(hours=8))
+    today = datetime.now(_cn).date()
+    signs = pdd._signs_load()
+    recent = set()
+    for s, dstr in signs.items():
+        try:
+            if datetime.fromisoformat(dstr).date() >= today - timedelta(days=3):
+                recent.add(s)
+        except Exception:
+            recent.add(s)
+    report = {"considered": 0, "matched": 0, "queued": [], "skipped": []}
+    new_entries = []
+    new_signs = []
+    for it in items or []:
+        if len(new_entries) >= max_new:
+            break
+        title = (it.get("title") or "").strip()
+        if not title:
+            continue
+        report["considered"] += 1
+        if not pdd._pick_classify(title):
+            report["skipped"].append(title[:20] + "：非小区品类")
+            continue
+        deal_brand = next((b for b in pdd.PICK_TIER1 if b in title), "")
+        kw = pdd._deal_keyword(title)
+        core_kw = ""
+        for _kws in pdd.PICK_CATEGORIES.values():
+            for _k in _kws:
+                if _k in title:
+                    core_kw = _k
+                    break
+            if core_kw:
+                break
+        deal_male = ("男士" in title) or ("男款" in title)
+        deal_female = ("女士" in title) or ("女款" in title) or ("女性" in title)
+        deal_kid = any(k in title for k in ("儿童", "婴儿", "宝宝", "婴幼儿"))
+        deal_spec = set(pdd.extract_spec(title).split(" · ")) if pdd.extract_spec(title) else set()
+        try:
+            cands = goods_query(kw, 1, 20)
+        except Exception as ex:
+            report["skipped"].append(title[:20] + "：京东搜索失败 " + str(ex)[:40])
+            continue
+        time.sleep(0.6)
+        best, best_rank = None, None
+        for g in cands:
+            ev = _jd_eval(g)
+            if not ev:
+                continue
+            gname = g.get("skuName") or ""
+            if deal_brand and deal_brand not in gname and deal_brand != ev["brand"]:
+                continue
+            if core_kw and core_kw not in gname:
+                continue
+            c_male = ("男士" in gname) or ("男款" in gname)
+            c_kid = any(k in gname for k in ("儿童", "婴儿", "宝宝", "婴幼儿"))
+            if deal_male and not c_male:
+                continue
+            if deal_female and c_male:
+                continue
+            if deal_kid != c_kid:
+                continue
+            sim = pdd._title_sim(title, gname)
+            if sim < 0.15:
+                continue
+            c_spec = set(pdd.extract_spec(gname).split(" · ")) if pdd.extract_spec(gname) else set()
+            spec_hit = 1 if (deal_spec and c_spec and deal_spec & c_spec) else 0
+            rank = (spec_hit, sim, ev["score"])
+            if best_rank is None or rank > best_rank:
+                best, best_rank = ev, rank
+        if not best:
+            report["skipped"].append(title[:20] + "：京东无合格同款")
+            continue
+        sku = best["sku_id"]
+        if ("jd-" + sku) in recent or ("jd-" + sku[:16]) in queued_keys or ("dealjd-" + sku[:16]) in queued_keys:
+            report["skipped"].append(title[:20] + "：京东同款已发过")
+            continue
+        if sent_today + queued_total + len(new_entries) >= 30:
+            report["skipped"].append(title[:20] + "：今日总量已满")
+            break
+        material = best.get("material_url") or ""
+        if material and not material.startswith("http"):
+            material = "https://" + material
+        if not material and best.get("item_id"):
+            material = "https://jingfen.jd.com/detail/%s.html" % best["item_id"]
+        if not material:
+            report["skipped"].append(title[:20] + "：京东无物料")
+            continue
+        cv = convert(material)
+        if not cv.get("ok"):
+            report["skipped"].append(title[:20] + "：京东转链失败")
+            continue
+        short = cv["short_url"]
+        new_entries.append({"key": "dealjd-" + sku[:16], "title": best["title"],
+                            "category": best["category"], "score": best["score"],
+                            "promo_url": short, "convert_status": "jd-live",
+                            "needs_price_check": False, "source": "deal-merge-jd",
+                            "deal_url": it.get("url", ""), "deal_title": title,
+                            "copy": make_copy(best, short),
+                            "image_url": best.get("image_url", "")})
+        queued_keys.add("dealjd-" + sku[:16])
+        new_signs.append("jd-" + sku)
+        report["matched"] += 1
+        report["queued"].append(best["title"][:24])
+    if new_signs:
+        pdd.signs_record(new_signs, today.isoformat())
+    return new_entries, report
