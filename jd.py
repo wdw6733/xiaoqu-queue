@@ -16,7 +16,9 @@ import urllib.request
 APPKEY = os.environ.get("ZHETAOKE_APPKEY", "")
 UNION_ID = os.environ.get("JD_UNION_ID", "2032513760")
 POSITION_ID = os.environ.get("JD_POSITION_ID", "")  # 导购模式留空
+PID_FULL = os.environ.get("JD_PID", "2032513760_4110696508_3111192656")
 API = "https://api.zhetaoke.com:10001/api/open_jing_union_open_promotion_byunionid_get.ashx"
+API_BASE = "https://api.zhetaoke.com:10001/api"
 
 _URL_RE = re.compile(r"https?://[^\s，。；、）】]+")
 _KOULING_RE = re.compile(r"[！!@][A-Za-z0-9]{8,}[！!]?[\s\S]{0,6}CA\d{3,}")
@@ -106,3 +108,225 @@ def coupon_check(text):
     lines.append(r["short_url"])
     return {"ok": True, "platform": "jd", "status": "converted",
             "short_url": r["short_url"], "reply": "\n".join(lines)}
+
+
+# ---------- 京东自动选品（2026-11-30 晚建：折淘客透传京东联盟官方商品库） ----------
+# 数据源：open_jing_union_open_goods_query（关键词查询，须带 unionId）+
+# open_jing_union_open_goods_jingfen_query（京粉精选频道 25 超市 / 27 家具日用）。
+# 两者都只用折淘客 appkey（已授权 unionId），不需要京东 appSecret。
+# 选品门槛/打分与拼多多 _pick_eval 同一套（品类表、品牌梯队、价格带、佣金门槛），
+# 复用 pdd 模块的分类/规格/防重，保证双平台标准一致。
+
+
+def _ztk_get(endpoint, params):
+    qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+    req = urllib.request.Request(API_BASE + "/" + endpoint + "?" + qs,
+                                 headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _unwrap_goods(outer, resp_key):
+    """折淘客透传响应：outer[resp_key].result 是 JSON 字符串，里面 {code:200, data:[...]}。"""
+    body = outer.get(resp_key) or {}
+    if str(body.get("code")) != "0":
+        return []
+    try:
+        result = json.loads(body.get("result") or "{}")
+    except Exception:
+        return []
+    if result.get("code") != 200:
+        return []
+    data = result.get("data") or []
+    return data if isinstance(data, list) else []
+
+
+def goods_query(keyword, page=1, page_size=20):
+    if not configured():
+        return []
+    outer = _ztk_get("open_jing_union_open_goods_query.ashx", {
+        "appkey": APPKEY, "keyword": keyword, "unionId": UNION_ID,
+        "pricefrom": "5", "priceto": "200", "commissionShareStart": "5",
+        "sortName": "inOrderCount30Days", "pageIndex": str(page),
+        "pageSize": str(page_size)})
+    return _unwrap_goods(outer, "jd_union_open_goods_query_response")
+
+
+def jingfen_query(elite_id, page=1, page_size=20):
+    if not configured():
+        return []
+    outer = _ztk_get("open_jing_union_open_goods_jingfen_query.ashx", {
+        "appkey": APPKEY, "eliteId": str(elite_id), "pid": PID_FULL,
+        "sortName": "inOrderCount30DaysSku", "sort": "desc",
+        "pageIndex": str(page), "pageSize": str(page_size)})
+    return _unwrap_goods(outer, "jd_union_open_goods_jingfen_query_response")
+
+
+def _jd_eval(g):
+    import pdd  # 复用同一套选品标准，避免双平台规则漂移
+    title = g.get("skuName") or ""
+    cat = pdd._pick_classify(title)
+    if not cat:
+        return None
+    brand = (g.get("brandName") or "").strip()
+    if not brand or brand in ("无品牌", "无注册商标", "其他", "其它"):
+        return None
+    shop = g.get("shopInfo") or {}
+    if shop.get("commentFactorScoreRankGrade") == "低":
+        return None
+    pi = g.get("priceInfo") or {}
+    price = float(pi.get("price") or 0)
+    if price <= 0:
+        return None
+    # 券：优先官方券后价字段，其次最优券（满额可用才算）
+    coupon = 0.0
+    final = price
+    best = None
+    for c in ((g.get("couponInfo") or {}).get("couponList") or []):
+        if str(c.get("isBest")) == "1":
+            best = c
+            break
+    lcp = float(pi.get("lowestCouponPrice") or 0)
+    if best and float(best.get("discount") or 0) > 0 and price >= float(best.get("quota") or 0):
+        coupon = float(best["discount"])
+        final = price - coupon
+    elif 0 < lcp < price:
+        final = lcp
+        coupon = round(price - lcp, 2)
+    if final < 5 or final > 200:
+        return None
+    orders = int(g.get("inOrderCount30Days") or 0)
+    comments = int(g.get("comments") or 0)
+    if orders < 10 and comments < 100:
+        return None  # 无销量无评价，口碑未验证
+    ci = g.get("commissionInfo") or {}
+    rate = float(ci.get("commissionShare") or 0) / 100.0
+    commission = round(final * rate, 2)
+    if rate < 0.08 and commission < 0.5:
+        return None
+    premium = final > 79
+    if premium:
+        if not (coupon >= 15 or (final > 0 and coupon / final >= 0.12) or final <= price * 0.7):
+            return None
+        if orders < 500:
+            return None
+        if rate < 0.05:
+            return None
+    s = 50.0
+    if premium:
+        s += min(coupon / final * 100, 18) if final > 0 else 0
+    elif 9.9 <= final <= 49.9:
+        s += 12
+    if any(k in title for k in ("整箱", "囤货", "大桶", "24斤", "20斤", "10kg", "10斤装")):
+        s -= 10
+    s += min(rate * 120, 30)
+    s += min(commission * 4, 20)
+    if brand in pdd.PICK_TIER1:
+        s += 15
+    gcs = float(g.get("goodCommentsShare") or 0)
+    if gcs >= 99:
+        s += 8
+    elif gcs >= 95:
+        s += 4
+    if orders >= 10000:
+        s += 10
+    elif orders >= 1000:
+        s += 6
+    elif orders < 50:
+        s -= 20
+    elif orders < 100:
+        s -= 8
+    if coupon >= 10:
+        s += 10
+    elif coupon >= 3:
+        s += 6
+    imgs = ((g.get("imageInfo") or {}).get("imageList") or [])
+    image_url = ""
+    if imgs and isinstance(imgs[0], dict):
+        image_url = imgs[0].get("url") or ""
+    return {"score": round(s, 1), "category": cat, "brand": brand, "title": title,
+            "price": round(price, 2), "coupon": round(coupon, 2), "final": round(final, 2),
+            "rate_pct": round(rate * 100, 1), "commission": commission,
+            "sales": orders, "sku_id": str(g.get("skuId") or ""),
+            "item_id": g.get("itemId") or "",
+            "material_url": g.get("materialUrl") or "",
+            "premium": premium, "image_url": image_url}
+
+
+def picks(limit=10):
+    import pdd
+    pool = {}
+    for kws in pdd.PICK_CATEGORIES.values():
+        for kw in kws:
+            try:
+                for g in goods_query(kw, 1, 20):
+                    if g.get("skuId"):
+                        pool[str(g["skuId"])] = g
+            except Exception:
+                continue
+    for elite in (25, 27):
+        try:
+            for g in jingfen_query(elite, 1, 20):
+                if g.get("skuId"):
+                    pool[str(g["skuId"])] = g
+        except Exception:
+            continue
+    try:
+        seen = set(pdd._signs_load().keys())
+    except Exception:
+        seen = set()
+    scored = []
+    for g in pool.values():
+        ev = _jd_eval(g)
+        if ev and ("jd-" + ev["sku_id"]) not in seen:
+            scored.append(ev)
+    scored.sort(key=lambda x: -x["score"])
+    return {"candidates": len(pool), "passed": len(scored), "picks": scored[:limit]}
+
+
+def make_copy(p, short_url):
+    import pdd
+    title = (p.get("title") or "")[:42]
+    lines = [title]
+    spec = pdd.extract_spec(p.get("title") or "")
+    if spec:
+        lines.append("规格：" + spec)
+    if p.get("coupon", 0) >= 3:
+        lines.append("京东价 ¥%.2f，券后 ¥%.2f，京东发货。" % (p["price"], p["final"]))
+    else:
+        lines.append("京东价 ¥%.2f，京东发货，家里正缺的可以下手。" % p["final"])
+    lines.append("点链接打开京东下单 👇")
+    lines.append(short_url)
+    lines.append("买前拿不准，把链接发我，免费帮你查券。")
+    return "\n".join(lines)
+
+
+def publish(limit=3):
+    """京东选品 → 转链 → 文案 → 队列条目（与 /pdd-publish 同构）。"""
+    r = picks(max(limit * 3, 10))
+    entries = []
+    used = []
+    for p in r.get("picks") or []:
+        if len(entries) >= limit:
+            break
+        material = p.get("material_url") or ""
+        if material and not material.startswith("http"):
+            material = "https://" + material
+        if not material and p.get("item_id"):
+            material = "https://jingfen.jd.com/detail/%s.html" % p["item_id"]
+        if not material:
+            continue
+        cv = convert(material)
+        if not cv.get("ok"):
+            continue
+        short = cv["short_url"]
+        entries.append({"key": "jd-" + p["sku_id"][:16], "title": p["title"],
+                        "category": p["category"], "score": p["score"], "promo_url": short,
+                        "convert_status": "jd-live", "needs_price_check": False,
+                        "copy": make_copy(p, short), "image_url": p.get("image_url", "")})
+        used.append("jd-" + p["sku_id"])
+    if used:
+        import pdd
+        from datetime import datetime, timedelta, timezone
+        pdd.signs_record(used, datetime.now(timezone(timedelta(hours=8))).date().isoformat())
+    return {"ok": True, "published": len(entries), "entries": entries}
