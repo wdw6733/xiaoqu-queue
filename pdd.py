@@ -362,6 +362,7 @@ def publish(limit=3):
     """选品 → 转链 → 新文案 → 队列条目（服务端一键发布）。"""
     r = picks(limit)
     entries = []
+    used_signs = []
     for p in r.get("picks") or []:
         try:
             cv = convert_goods_sign(p["goods_sign"])
@@ -377,4 +378,151 @@ def publish(limit=3):
                         "category": p["category"], "score": p["score"], "promo_url": short,
                         "convert_status": "pdd-live", "needs_price_check": False,
                         "copy": make_copy(p, short), "image_url": p.get("image_url", "")})
+        used_signs.append(p["goods_sign"])
+    if used_signs:
+        from datetime import datetime, timedelta, timezone
+        signs_record(used_signs, datetime.now(timezone(timedelta(hours=8))).date().isoformat())
     return {"ok": True, "published": len(entries), "entries": entries}
+
+
+# ---------- 羊毛合并（2026-11-30：折扣扫描命中 → 拼多多同款 → 佣金链进群队列） ----------
+import os as _os
+_SIGNS_FILE = _os.path.join(_os.environ.get("DATA_DIR", "/data"), "published-signs.json")
+
+
+def _signs_load():
+    try:
+        with open(_SIGNS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _signs_save(signs):
+    try:
+        with open(_SIGNS_FILE, "w", encoding="utf-8") as f:
+            json.dump(signs, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def signs_record(sign_list, day_str):
+    signs = _signs_load()
+    for s in sign_list:
+        if s:
+            signs[s] = day_str
+    # 只留最近 4 天
+    keep = sorted(set(signs.values()))[-4:]
+    signs = {k: v for k, v in signs.items() if v in keep}
+    _signs_save(signs)
+
+
+def _title_sim(a, b):
+    def clean(s):
+        return re.sub(r"[^0-9a-zA-Z一-鿿]", "", s or "")
+
+    def grams(s):
+        return set(s[i:i + 2] for i in range(len(s) - 1)) or set(s)
+
+    A, B = grams(clean(a)), grams(clean(b))
+    if not A or not B:
+        return 0.0
+    return len(A & B) / min(len(A), len(B))
+
+
+def _deal_keyword(title):
+    brand = next((b for b in PICK_TIER1 if b in title), "")
+    kw = ""
+    for kws in PICK_CATEGORIES.values():
+        for k in kws:
+            if k in title:
+                kw = k
+                break
+        if kw:
+            break
+    return (brand + kw) if (brand or kw) else (title or "")[:12]
+
+
+def merge_deals(items, queued_signs, sent_today, queued_total, max_new=3):
+    """折扣扫描命中列表 [{title,url,date}] → 同款匹配 → 新队列条目。
+    caps：单次 ≤max_new（调用方再按合并日 ≤8 约束）、全天总量 ≤30。
+    queued_signs 传队列里已有的 sign 前 16 位集合。返回 (new_entries, report)。"""
+    from datetime import datetime, timedelta, timezone
+    _cn = timezone(timedelta(hours=8))
+    today = datetime.now(_cn).date()
+    signs = _signs_load()
+    recent_signs = set()
+    for s, dstr in signs.items():
+        try:
+            if datetime.fromisoformat(dstr).date() >= today - timedelta(days=3):
+                recent_signs.add(s)
+        except Exception:
+            recent_signs.add(s)
+    report = {"considered": 0, "matched": 0, "queued": [], "skipped": []}
+    new_entries = []
+    new_signs = []
+    for it in items or []:
+        if len(new_entries) >= max_new:
+            break
+        title = (it.get("title") or "").strip()
+        if not title:
+            continue
+        report["considered"] += 1
+        if not _pick_classify(title):
+            report["skipped"].append(title[:20] + "：非小区品类")
+            continue
+        deal_brand = next((b for b in PICK_TIER1 if b in title), "")
+        kw = _deal_keyword(title)
+        try:
+            r = search(kw, 1, 20)
+            cands = (r.get("data") or {}).get("goods_list") or []
+        except Exception as ex:
+            report["skipped"].append(title[:20] + "：搜索失败 " + str(ex)[:40])
+            continue
+        best, best_rank = None, None
+        for g in cands:
+            ev = _pick_eval(g)
+            if not ev:
+                continue
+            if deal_brand and deal_brand not in (g.get("goods_name") or "") and deal_brand != (g.get("brand_name") or ""):
+                continue
+            sim = _title_sim(title, g.get("goods_name") or "")
+            if sim < 0.30:
+                continue
+            rank = (sim, ev["score"])
+            if best_rank is None or rank > best_rank:
+                best, best_rank = ev, rank
+        if not best:
+            report["skipped"].append(title[:20] + "：无合格同款")
+            continue
+        sign = best["goods_sign"]
+        if sign in recent_signs or str(sign)[:16] in queued_signs:
+            report["skipped"].append(title[:20] + "：同款已发过")
+            continue
+        if sent_today + queued_total + len(new_entries) >= 30:
+            report["skipped"].append(title[:20] + "：今日总量已满")
+            break
+        try:
+            cv = convert_goods_sign(sign)
+        except Exception:
+            report["skipped"].append(title[:20] + "：转链失败")
+            continue
+        lst = ((cv.get("data") or {}).get("goods_promotion_url_list")) or []
+        short = (lst[0].get("mobile_short_url") or lst[0].get("short_url")) if lst else ""
+        if not short:
+            report["skipped"].append(title[:20] + "：转链无短链")
+            continue
+        new_entries.append({"key": "deal-" + str(sign)[:16], "title": best["title"],
+                            "category": best["category"], "score": best["score"],
+                            "promo_url": short, "convert_status": "pdd-live",
+                            "needs_price_check": False, "source": "deal-merge",
+                            "deal_url": it.get("url", ""), "deal_title": title,
+                            "copy": make_copy(best, short),
+                            "image_url": best.get("image_url", "")})
+        queued_signs.add(str(sign)[:16])
+        new_signs.append(sign)
+        report["matched"] += 1
+        report["queued"].append(best["title"][:24])
+    if new_signs:
+        signs_record(new_signs, today.isoformat())
+    return new_entries, report
