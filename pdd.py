@@ -50,6 +50,14 @@ def unwrap(resp):
     return {"ok": False, "error_msg": "unexpected response", "raw": resp}
 
 
+def auth_link(goods_sign):
+    """未授权时用 generate_authority_url=true 生成授权链接（推手点开确认即完成授权备案）"""
+    return unwrap(call("pdd.ddk.goods.promotion.url.generate",
+                       {"p_id": PID, "goods_sign_list": json.dumps([goods_sign]),
+                        "custom_parameters": CUSTOM, "generate_short_url": "true",
+                        "generate_we_app": "false", "generate_authority_url": "true"}))
+
+
 def rp_auth_link():
     """生成授权备案链接（QA218 官方流程第 2 步）：推手打开链接登录确认授权后，备案即完成"""
     return unwrap(call("pdd.ddk.oauth.rp.prom.url.generate",
