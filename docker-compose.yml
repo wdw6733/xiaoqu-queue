@@ -8,5 +8,8 @@ services:
       - "192.168.124.251:8899:8899"
     environment:
       - QUEUE_TOKEN=${QUEUE_TOKEN:-}
+      - PDD_CLIENT_ID=${PDD_CLIENT_ID:-}
+      - PDD_CLIENT_SECRET=${PDD_CLIENT_SECRET:-}
+      - PDD_PID=${PDD_PID:-}
     volumes:
       - ./data:/data
