@@ -27,9 +27,14 @@ def queue_path(d=None):
 def to_items(raw, day):
     items = []
     for e in raw if isinstance(raw, list) else []:
-        m = re.search(r"(\d{1,2}):(\d{2})", e.get("slot", ""))
-        hh, mm = (int(m.group(1)), int(m.group(2))) if m else (12, 0)
-        send_at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=CN).isoformat()
+        if e.get("sendAt"):  # 发布端给了明确时间就用它
+            send_at = e["sendAt"]
+        else:
+            m = re.search(r"(\d{1,2}):(\d{2})", e.get("slot", ""))
+            if m:  # 兼容旧档期格式
+                send_at = datetime(day.year, day.month, day.day, int(m.group(1)), int(m.group(2)), tzinfo=CN).isoformat()
+            else:  # 事件驱动：没给时间 = 立即发
+                send_at = datetime.now(CN).isoformat()
         items.append({"id": e.get("key", ""), "sendAt": send_at, "text": e.get("copy", "")})
     return {"items": [i for i in items if i["id"] and i["text"]]}
 
