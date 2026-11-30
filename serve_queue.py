@@ -224,7 +224,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 q = json.loads(body or "{}")
                 u = (q.get("url") or "").strip()
-                if "jd.com" in u or "3.cn" in u:
+                if jd.looks_like(u):
                     self._json(200, jd.coupon_check(u))
                 elif "pinduoduo.com" in u or "yangkeduo.com" in u:
                     self._json(200, pdd.coupon_check(u))
