@@ -19,3 +19,5 @@ curl http://192.168.124.251:8899/health
 ## 数据
 - `data/queue-YYYY-MM-DD.json`：当天待发队列（流水线 POST 写入，也可手工放文件）。
 - `data/sender.log`：发送回执，一行一条。
+
+<!-- build nudge 2026-11-30 14:32 -->
