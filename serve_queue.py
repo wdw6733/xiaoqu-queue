@@ -150,6 +150,22 @@ class H(BaseHTTPRequestHandler):
                     self._json(400, {"error": "need goods_id or url"})
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/coupon-check"):
+            try:
+                q = json.loads(body or "{}")
+                u = (q.get("url") or "").strip()
+                if "jd.com" in u:
+                    self._json(200, {"ok": True, "platform": "jd", "status": "pending",
+                                     "reply": "京东查券还在开通中（预计 12 月 5 日就好），先发拼多多的链接给我，马上帮你查 😊"})
+                elif "pinduoduo.com" in u or "yangkeduo.com" in u:
+                    self._json(200, pdd.coupon_check(u))
+                elif u:
+                    self._json(200, {"ok": True, "platform": "other",
+                                     "reply": "这个链接我暂时还查不了，先支持拼多多、京东的商品链接，发我试试 😊"})
+                else:
+                    self._json(400, {"error": "need url"})
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
         else:
             self._json(404, {"error": "not found"})
 
