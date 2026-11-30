@@ -44,6 +44,15 @@ def extract_material(text):
     return text
 
 
+_TITLE_RE = re.compile(r"「([^」]{2,80})」")
+
+
+def extract_title(text):
+    """从京东分享文案里提商品名（「」里的那段），提不到返回空。"""
+    m = _TITLE_RE.search(text or "")
+    return m.group(1).strip() if m else ""
+
+
 def convert(material):
     """转链 -> {ok, short_url, j_command, j_short_command} 或 {ok: False, error}"""
     if not configured():
@@ -87,6 +96,13 @@ def coupon_check(text):
     # 2026-11-30 实测：京口令（!…! CAxxxx）会触发微信的口令折叠，整条回复被折成
     # 「…更多信息」；只链接的回复完整显示（测试A/B/C 对照实证）。故回复只给短链，
     # 不带京口令——点链接一样直达京东下单、佣金照常归因。
-    reply = "帮你弄好啦 👇 用这个链接下单，能省的优惠会自动带上：\n" + r["short_url"]
+    # 版式与拼多多查券回复统一（用户 2026-11-30 认可该模式）：查到啦 👇 / 商品名 /
+    # 引导行 / 短链。京东转链不返回价格券额，价格行不编造；商品名从分享文案「」提取。
+    lines = ["查到啦 👇"]
+    title = extract_title(text)
+    if title:
+        lines.append(title[:42])
+    lines.append("点链接打开京东下单，能省的优惠会自动带上 👇")
+    lines.append(r["short_url"])
     return {"ok": True, "platform": "jd", "status": "converted",
-            "short_url": r["short_url"], "reply": reply}
+            "short_url": r["short_url"], "reply": "\n".join(lines)}
