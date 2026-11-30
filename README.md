@@ -23,3 +23,5 @@ curl http://192.168.124.251:8899/health
 <!-- build nudge 2026-11-30 14:32 -->
 
 <!-- build nudge 2026-11-30 jd-publish -->
+
+<!-- build nudge 2026-11-30 jd-merge -->
