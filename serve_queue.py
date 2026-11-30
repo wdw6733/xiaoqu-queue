@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""小区捡漏群 · 队列服务（NAS 容器）
+GET  /queue-today.json  -> {"items":[{"id","sendAt","text"}]}，由当天队列文件映射生成
+POST /queue-today.json  -> 发布端（流水线）推送当天队列原始 JSON 数组；带 X-Queue-Token（.env 设置了才校验）
+POST /sender-report     -> 发送端回执，追加写 /data/sender.log
+队列原始条目字段（流水线产出）：key/title/category/score/slot("午市 12:00")/promo_url/copy
+只绑局域网使用，不要暴露公网。
+"""
+import json
+import os
+import re
+from datetime import date, datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+DATA = Path(os.environ.get("DATA_DIR", "/data"))
+TOKEN = os.environ.get("QUEUE_TOKEN", "")
+PORT = int(os.environ.get("PORT", "8899"))
+DATA.mkdir(parents=True, exist_ok=True)
+
+
+def queue_path(d=None):
+    return DATA / ("queue-" + (d or date.today()).isoformat() + ".json")
+
+
+def to_items(raw, day):
+    items = []
+    for e in raw if isinstance(raw, list) else []:
+        m = re.search(r"(\d{1,2}):(\d{2})", e.get("slot", ""))
+        hh, mm = (int(m.group(1)), int(m.group(2))) if m else (12, 0)
+        send_at = datetime(day.year, day.month, day.day, hh, mm).astimezone().isoformat()
+        items.append({"id": e.get("key", ""), "sendAt": send_at, "text": e.get("copy", "")})
+    return {"items": [i for i in items if i["id"] and i["text"]]}
+
+
+class H(BaseHTTPRequestHandler):
+    def _json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/queue-today"):
+            f = queue_path()
+            if f.exists():
+                try:
+                    self._json(200, to_items(json.loads(f.read_text(encoding="utf-8")), date.today()))
+                    return
+                except Exception as ex:
+                    self._json(500, {"error": str(ex)})
+                    return
+            self._json(200, {"items": []})
+        elif self.path.startswith("/health"):
+            self._json(200, {"ok": True})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(n).decode("utf-8", "replace")
+        if self.path.startswith("/queue-today"):
+            if TOKEN and self.headers.get("X-Queue-Token") != TOKEN:
+                self._json(403, {"error": "bad token"})
+                return
+            try:
+                raw = json.loads(body)
+                if not isinstance(raw, list):
+                    raise ValueError("queue must be a JSON array")
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
+                return
+            queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+            self._json(200, {"saved": len(raw)})
+        elif self.path.startswith("/sender-report"):
+            with (DATA / "sender.log").open("a", encoding="utf-8") as fh:
+                fh.write(body.strip() + "\n")
+            self._json(200, {"ok": True})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    HTTPServer(("0.0.0.0", PORT), H).serve_forever()
