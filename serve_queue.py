@@ -120,6 +120,15 @@ class H(BaseHTTPRequestHandler):
                 self._json(200, pdd.search(q.get("keyword", "纸巾"), int(q.get("page", 1)), int(q.get("page_size", 5))))
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/pdd-publish"):
+            try:
+                q = json.loads(body or "{}")
+                res = pdd.publish(int(q.get("limit", 3)))
+                queue_path().write_text(json.dumps(res["entries"], ensure_ascii=False), encoding="utf-8")
+                self._json(200, {"saved": res["published"],
+                                 "titles": [e["title"][:24] for e in res["entries"]]})
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
         elif self.path.startswith("/pdd-picks"):
             try:
                 q = json.loads(body or "{}")
