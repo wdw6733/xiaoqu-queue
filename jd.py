@@ -383,12 +383,27 @@ ORDERS_API = "open_jing_union_openz_order_row_query.ashx"
 
 
 def _orders_window(start, end, page=1):
+    # 实测（2026-11-30 21:03）：这个透传端点不直接返回订单，而是返回一个已签名的
+    # 京东 routerjson URL（{status:200, content:"https://api.jd.com/routerjson?...&sign=..."}），
+    # 须再 GET 一次该 URL 才拿到数据（文档所谓"使用自己的京东应用流量"即此）。
+    # JD 响应键名是 jd_union_open_order_row_query_responce（官方拼写少个 s，别改），
+    # 其 queryResult 是 JSON 字符串，无订单时只有 {code:200,message:success} 无 data。
     outer = _ztk_get(ORDERS_API, {
         "appkey": APPKEY, "jd_app_key": JD_APP_KEY, "jd_app_secret": JD_APP_SECRET,
         "pageIndex": str(page), "pageSize": "500", "type": "1",
         "startTime": start, "endTime": end})
-    body = outer.get("jd_union_open_order_row_query_response") or {}
-    qr = body.get("queryResult")
+    url = outer.get("content") or ""
+    if isinstance(url, str) and url.startswith("http"):
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = json.loads(resp.read().decode("utf-8", "replace"))
+        node = body.get("jd_union_open_order_row_query_responce") or {}
+        if str(node.get("code")) != "0":
+            raise RuntimeError("jd router code %s" % node.get("code"))
+        qr = node.get("queryResult")
+    else:
+        node = outer.get("jd_union_open_order_row_query_response") or {}
+        qr = node.get("queryResult")
     if isinstance(qr, str):
         try:
             qr = json.loads(qr or "{}")
