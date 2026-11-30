@@ -131,12 +131,12 @@ def convert_url(source_url):
 # ---------- 选品（2026-11-30 用户标准：品牌优先、利润厚、口碑好） ----------
 PICK_CATEGORIES = {
     "母婴": ["纸尿裤", "婴儿面霜"],
-    "日用": ["抽纸", "卷纸"],
-    "家清": ["洗衣液", "洗洁精"],
-    "食品": ["牛奶", "坚果"],
+    "日用": ["抽纸", "湿巾"],
+    "家清": ["洗衣液", "洗手液"],
+    "食品": ["牛奶", "挂面"],
     "个护": ["洗发水", "沐浴露"],
     "生鲜": ["鸡蛋", "苹果"],
-    "家居": ["毛巾", "保温杯"],
+    "家居": ["毛巾", "拖鞋"],
     "宠物": ["猫砂", "猫粮"],
     "数码": ["充电宝", "数据线"],
 }
@@ -178,14 +178,18 @@ def _pick_eval(g):
     price = (g.get("min_group_price") or 0) / 100.0
     coupon = (g.get("coupon_price") or 0) / 100.0
     final = price - coupon
-    if not (5 <= final <= 199):
-        return None
+    if not (5 <= final <= 79):
+        return None  # 客单价硬顶 79：邻里随手买的价格带，不推高价囤货装
     rate = (g.get("promotion_rate") or 0) / 1000.0
     commission = final * rate
-    if rate < 0.08 and commission < 1.0:
+    if rate < 0.08 and commission < 0.5:
         return None
     sales = _pick_sales(g)
     s = 50.0
+    if 9.9 <= final <= 49.9:
+        s += 12  # 黄金价格带：随手下单无压力
+    if any(k in title for k in ("整箱", "囤货", "大桶", "24斤", "20斤", "10kg", "10斤装")):
+        s -= 10  # 囤货大包装扣分（小规格同款优先）
     s += min(rate * 120, 30)
     s += min(commission * 4, 20)
     if brand in PICK_TIER1:
@@ -200,8 +204,10 @@ def _pick_eval(g):
         s += 6
     elif sales < 100:
         s -= 8
-    if coupon >= 5:
-        s += 5
+    if coupon >= 10:
+        s += 10  # 有券才有「捡漏感」
+    elif coupon >= 3:
+        s += 6
     return {"score": round(s, 1), "category": cat, "brand": brand, "title": title,
             "price": price, "coupon": coupon, "final": round(final, 2),
             "rate_pct": round(rate * 100, 1), "commission": round(commission, 2),
