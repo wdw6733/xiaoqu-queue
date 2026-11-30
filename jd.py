@@ -247,7 +247,7 @@ def _jd_eval(g):
     return {"score": round(s, 1), "category": cat, "brand": brand, "title": title,
             "price": round(price, 2), "coupon": round(coupon, 2), "final": round(final, 2),
             "rate_pct": round(rate * 100, 1), "commission": commission,
-            "sales": orders, "sku_id": str(g.get("skuId") or ""),
+            "sales": orders, "sku_id": str(g.get("skuId") or g.get("spuid") or ""),
             "item_id": g.get("itemId") or "",
             "material_url": g.get("materialUrl") or "",
             "premium": premium, "image_url": image_url}
@@ -257,8 +257,9 @@ def picks(limit=10):
     import pdd
     import time
     pool = {}
-    # 折淘客透传接口对突发请求会静默返回空（2026-11-30 实测：连发 26 个查询全空，
-    # 间隔着查就正常）——每个关键词之间留间隔，空了隔 3 秒重试一次。
+    # 查询之间留间隔、空了重试一次（防透传接口偶发空返）。
+    # 教训（2026-11-30）：goods_query 返回的商品标识字段是 spuid 不是 skuId，
+    # 第一版按 skuId 建池导致 candidates 恒 0，数据其实一直是通的。
     for kws in pdd.PICK_CATEGORIES.values():
         for kw in kws:
             try:
@@ -267,16 +268,18 @@ def picks(limit=10):
                     time.sleep(3)
                     gs = goods_query(kw, 1, 20)
                 for g in gs:
-                    if g.get("skuId"):
-                        pool[str(g["skuId"])] = g
+                    sid = g.get("skuId") or g.get("spuid")
+                    if sid:
+                        pool[str(sid)] = g
             except Exception:
                 continue
             time.sleep(1.2)
     for elite in (25, 27):
         try:
             for g in jingfen_query(elite, 1, 20):
-                if g.get("skuId"):
-                    pool[str(g["skuId"])] = g
+                sid = g.get("skuId") or g.get("spuid")
+                if sid:
+                    pool[str(sid)] = g
         except Exception:
             continue
         time.sleep(1.2)
