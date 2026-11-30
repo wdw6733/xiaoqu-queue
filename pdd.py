@@ -64,10 +64,25 @@ def search(keyword, page=1, page_size=10):
                         "with_coupon": "true", "sort_type": "0"}))
 
 
+def recommend(page=1, page_size=10):
+    """商品推荐（不需要关键词；看是否同样卡备案）"""
+    return unwrap(call("pdd.ddk.goods.recommend.get",
+                       {"pid": PID, "custom_parameters": CUSTOM,
+                        "offset": str((page - 1) * page_size), "limit": str(page_size)}))
+
+
 def convert_goods(goods_id):
     """按 goods_id 生成推广链接（短链）"""
     return unwrap(call("pdd.ddk.goods.promotion.url.generate",
                        {"p_id": PID, "goods_id_list": json.dumps([int(goods_id)]),
+                        "custom_parameters": CUSTOM, "generate_short_url": "true",
+                        "generate_we_app": "false"}))
+
+
+def convert_goods_sign(goods_sign):
+    """按 goods_sign 生成推广链接（新版首选）"""
+    return unwrap(call("pdd.ddk.goods.promotion.url.generate",
+                       {"p_id": PID, "goods_sign_list": json.dumps([goods_sign]),
                         "custom_parameters": CUSTOM, "generate_short_url": "true",
                         "generate_we_app": "false"}))
 
