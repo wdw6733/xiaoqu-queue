@@ -255,15 +255,23 @@ def _jd_eval(g):
 
 def picks(limit=10):
     import pdd
+    import time
     pool = {}
+    # 折淘客透传接口对突发请求会静默返回空（2026-11-30 实测：连发 26 个查询全空，
+    # 间隔着查就正常）——每个关键词之间留间隔，空了隔 3 秒重试一次。
     for kws in pdd.PICK_CATEGORIES.values():
         for kw in kws:
             try:
-                for g in goods_query(kw, 1, 20):
+                gs = goods_query(kw, 1, 20)
+                if not gs:
+                    time.sleep(3)
+                    gs = goods_query(kw, 1, 20)
+                for g in gs:
                     if g.get("skuId"):
                         pool[str(g["skuId"])] = g
             except Exception:
                 continue
+            time.sleep(1.2)
     for elite in (25, 27):
         try:
             for g in jingfen_query(elite, 1, 20):
@@ -271,6 +279,7 @@ def picks(limit=10):
                     pool[str(g["skuId"])] = g
         except Exception:
             continue
+        time.sleep(1.2)
     try:
         seen = set(pdd._signs_load().keys())
     except Exception:
