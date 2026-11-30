@@ -129,6 +129,67 @@ def convert_url(source_url):
                        {"source_url": source_url, "pid": PID, "custom_parameters": CUSTOM}))
 
 
+def detail_by_sign(goods_sign):
+    """按 goods_sign 查商品详情（goods_id_list 已下线，只能用 sign）"""
+    return unwrap(call("pdd.ddk.goods.detail", {"goods_sign": goods_sign}))
+
+
+def _sign_from_url(u):
+    m = re.search(r"goods_sign=([A-Za-z0-9_\-]+)", u or "")
+    return m.group(1) if m else ""
+
+
+def coupon_check(url):
+    """私聊查券：任意拼多多商品链接 → 转链 + 券价信息 + 回复文案"""
+    url = (url or "").strip()
+    if not url:
+        return {"ok": False, "error": "empty url"}
+    conv = convert_url(url)
+    data = conv.get("data") or {}
+    short = (data.get("multi_group_mobile_short_url") or data.get("mobile_short_url")
+             or data.get("short_url") or "")
+    landing = data.get("multi_group_url") or data.get("mobile_url") or data.get("url") or ""
+    if not short:
+        return {"ok": False, "error": "convert failed", "raw": str(conv)[:200]}
+    info = {"ok": True, "platform": "pdd", "short_url": short}
+    gd = {}
+    sign = _sign_from_url(landing)
+    if sign:
+        try:
+            dd = detail_by_sign(sign)
+            gds = (dd.get("data") or {}).get("goods_details") or []
+            gd = gds[0] if gds else {}
+        except Exception:
+            gd = {}
+    if gd:
+        name = gd.get("goods_name") or ""
+        gp = (gd.get("min_group_price") or 0) / 100.0
+        np_ = (gd.get("min_normal_price") or 0) / 100.0
+        coupon = (gd.get("coupon_discount") or gd.get("coupon_price") or 0) / 100.0
+        spec = extract_spec(name)
+        info.update({"title": name, "spec": spec, "group_price": gp,
+                     "normal_price": np_, "coupon": coupon,
+                     "has_coupon": bool(gd.get("has_coupon"))})
+        lines = ["查到啦 👇", name[:42]]
+        if spec:
+            lines.append("规格：" + spec)
+        price_line = "拼单价 ¥%.2f" % gp
+        if np_ and np_ > gp:
+            price_line += "（原价 ¥%.2f）" % np_
+        lines.append(price_line)
+        if coupon >= 1:
+            lines.append("有 ¥%s 券可领，点链接领券再下单 👇" % ("%.0f" % coupon))
+        elif info["has_coupon"]:
+            lines.append("有券可领，点链接进去领券下单 👇")
+        else:
+            lines.append("这件暂时没查到额外的券，点链接看看 👇")
+        lines.append(short)
+        info["reply"] = "\n".join(lines)
+    else:
+        info["reply"] = "查到啦，点这个链接进去看券后价 👇\n" + short
+    return info
+
+
 # ---------- 选品（2026-11-30 用户标准：品牌优先、利润厚、口碑好） ----------
 PICK_CATEGORIES = {
     "母婴": ["纸尿裤", "婴儿面霜"],
