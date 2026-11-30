@@ -139,6 +139,65 @@ def _sign_from_url(u):
     return m.group(1) if m else ""
 
 
+# ---------- 拼多多订单统计（2026-11-30 晚建：每日战报用） ----------
+# 接口名以多多进宝「订单数据」权限包为准：pdd.ddk.order.list.increment.get
+# （按更新时间同步已支付订单）。教训：旧名 pdd.ddk.order.list.query /
+# .range.query 平台已不用，调用回 10017「type不正确」，一度误判成未授权——
+# 其实是接口名写错，现行名一律以 .get 结尾，实测现凭据直接可调、无需额外授权。
+# 查询窗口 ≤24 小时；按 order_pay_time 把订单归到支付日。金额字段单位为分。
+
+def _orders_window(start_ts, end_ts):
+    rows, page = [], 1
+    while page <= 20:
+        u = unwrap(call("pdd.ddk.order.list.increment.get", {
+            "start_update_time": str(start_ts), "end_update_time": str(end_ts),
+            "page": str(page), "page_size": "100"}))
+        if not u.get("ok"):
+            raise RuntimeError("pdd orders: %s %s" % (u.get("error_msg"), u.get("sub_msg")))
+        data = u.get("data") or {}
+        rows.extend(data.get("order_list") or [])
+        if len(rows) >= int(data.get("total_count") or 0) or not data.get("order_list"):
+            break
+        page += 1
+    return rows
+
+
+def orders_for_day(day_str):
+    """day_str: YYYY-MM-DD（北京时间）。返回当日拼多多订单汇总。"""
+    from datetime import datetime, timedelta, timezone
+    cn = timezone(timedelta(hours=8))
+    day = datetime.fromisoformat(day_str).replace(tzinfo=cn)
+    start = int(day.timestamp())
+    # 更新时间覆盖 [当日 00:00, 次日 24:00)，分两段 ≤24h 拉，去重后按支付日归属
+    raw = _orders_window(start, start + 86400) + _orders_window(start + 86400, start + 2 * 86400)
+    by_sn = {}
+    for r in raw:
+        if r.get("order_sn"):
+            by_sn[r["order_sn"]] = r
+    valid = []
+    for r in by_sn.values():
+        if int(r.get("order_status") or 0) == 4:
+            continue  # 审核失败不算单
+        pay = r.get("order_pay_time") or r.get("order_create_time") or 0
+        try:
+            pay_day = datetime.fromtimestamp(int(pay), cn).date().isoformat()
+        except Exception:
+            pay_day = day_str
+        if pay_day == day_str:
+            valid.append(r)
+    gmv = round(sum(int(r.get("order_amount") or 0) for r in valid) / 100.0, 2)
+    fee = round(sum(int(r.get("promotion_amount") or 0) for r in valid) / 100.0, 2)
+    by_goods = {}
+    for r in valid:
+        name = (r.get("goods_name") or "")[:24]
+        if name:
+            by_goods[name] = by_goods.get(name, 0) + 1
+    top = sorted(by_goods.items(), key=lambda kv: -kv[1])[:5]
+    return {"ok": True, "orders": len(valid), "gmv": gmv, "fee_est": fee,
+            "aov": round(gmv / len(valid), 2) if valid else 0,
+            "top": [{"name": k, "orders": v} for k, v in top]}
+
+
 def coupon_check(url):
     """私聊查券：任意拼多多商品链接 → 转链 + 券价信息 + 回复文案"""
     url = (url or "").strip()
