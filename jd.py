@@ -84,8 +84,9 @@ def coupon_check(text):
     if not r.get("ok"):
         return {"ok": True, "platform": "jd", "status": "failed",
                 "reply": "这个京东链接我没转成功 😅 麻烦在京东App里打开商品，点「分享→复制链接」再发我一次，我马上帮你弄好"}
+    # 2026-11-30 实测：京口令（!…! CAxxxx）会触发微信的口令折叠，整条回复被折成
+    # 「…更多信息」；只链接的回复完整显示（测试A/B/C 对照实证）。故回复只给短链，
+    # 不带京口令——点链接一样直达京东下单、佣金照常归因。
     reply = "帮你弄好啦 👇 用这个链接下单，能省的优惠会自动带上：\n" + r["short_url"]
-    if r.get("j_short_command"):
-        reply += "\n京口令：" + r["j_short_command"].strip()
     return {"ok": True, "platform": "jd", "status": "converted",
             "short_url": r["short_url"], "reply": reply}
