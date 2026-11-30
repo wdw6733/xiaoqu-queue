@@ -50,6 +50,12 @@ def unwrap(resp):
     return {"ok": False, "error_msg": "unexpected response", "raw": resp}
 
 
+def media_bind(media_id):
+    """把主 PID 批量绑定到已备案的媒体 ID"""
+    return unwrap(call("pdd.ddk.pid.mediaid.bind",
+                       {"media_id": str(int(media_id)), "pid_list": json.dumps([PID])}))
+
+
 def authority():
     """查主 PID 的备案/授权状态"""
     return unwrap(call("pdd.ddk.member.authority.query",
