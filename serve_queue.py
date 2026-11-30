@@ -120,7 +120,11 @@ class H(BaseHTTPRequestHandler):
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
         elif self.path.startswith("/pdd-picks"):
-            self._json(200, pdd.picks(int(body.get("limit") or 10)))
+            try:
+                q = json.loads(body or "{}")
+                self._json(200, pdd.picks(int(q.get("limit", 10))))
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
         elif self.path.startswith("/convert"):
             try:
                 q = json.loads(body or "{}")
