@@ -473,6 +473,18 @@ def merge_deals(items, queued_signs, sent_today, queued_total, max_new=3):
             continue
         deal_brand = next((b for b in PICK_TIER1 if b in title), "")
         kw = _deal_keyword(title)
+        core_kw = ""
+        for _kws in PICK_CATEGORIES.values():
+            for _k in _kws:
+                if _k in title:
+                    core_kw = _k
+                    break
+            if core_kw:
+                break
+        deal_male = ("男士" in title) or ("男款" in title)
+        deal_female = ("女士" in title) or ("女款" in title) or ("女性" in title)
+        deal_kid = any(k in title for k in ("儿童", "婴儿", "宝宝", "婴幼儿"))
+        deal_spec = set(extract_spec(title).split(" · ")) if extract_spec(title) else set()
         try:
             r = search(kw, 1, 20)
             cands = (r.get("data") or {}).get("goods_list") or []
@@ -484,12 +496,25 @@ def merge_deals(items, queued_signs, sent_today, queued_total, max_new=3):
             ev = _pick_eval(g)
             if not ev:
                 continue
-            if deal_brand and deal_brand not in (g.get("goods_name") or "") and deal_brand != (g.get("brand_name") or ""):
+            gname = g.get("goods_name") or ""
+            if deal_brand and deal_brand not in gname and deal_brand != (g.get("brand_name") or ""):
                 continue
-            sim = _title_sim(title, g.get("goods_name") or "")
-            if sim < 0.30:
+            if core_kw and core_kw not in gname:
+                continue  # 核心品类词必须同（同款的底线）
+            c_male = ("男士" in gname) or ("男款" in gname)
+            c_kid = any(k in gname for k in ("儿童", "婴儿", "宝宝", "婴幼儿"))
+            if deal_male and not c_male:
                 continue
-            rank = (sim, ev["score"])
+            if deal_female and c_male:
+                continue
+            if deal_kid != c_kid:
+                continue
+            sim = _title_sim(title, gname)
+            if sim < 0.15:
+                continue  # 只作 sanity 下限：同品牌同品类时标题写法差异很大
+            c_spec = set(extract_spec(gname).split(" · ")) if extract_spec(gname) else set()
+            spec_hit = 1 if (deal_spec and c_spec and deal_spec & c_spec) else 0
+            rank = (spec_hit, sim, ev["score"])
             if best_rank is None or rank > best_rank:
                 best, best_rank = ev, rank
         if not best:
