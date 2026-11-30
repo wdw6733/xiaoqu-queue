@@ -26,6 +26,12 @@ def configured():
     return bool(APPKEY)
 
 
+def looks_like(text):
+    """这段文本是不是京东物料：jd.com/3.cn 链接，或京口令。"""
+    text = text or ""
+    return "jd.com" in text or "3.cn" in text or bool(_KOULING_RE.search(text))
+
+
 def extract_material(text):
     """从邻居发的整段分享文案里提物料: 优先 3.cn/jd 链接, 其次京口令。"""
     text = (text or "").strip()
