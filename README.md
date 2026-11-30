@@ -21,3 +21,5 @@ curl http://192.168.124.251:8899/health
 - `data/sender.log`：发送回执，一行一条。
 
 <!-- build nudge 2026-11-30 14:32 -->
+
+<!-- build nudge 2026-11-30 jd-publish -->
