@@ -88,6 +88,12 @@ class H(BaseHTTPRequestHandler):
             with (DATA / "sender.log").open("a", encoding="utf-8") as fh:
                 fh.write(body.strip() + "\n")
             self._json(200, {"ok": True})
+        elif self.path.startswith("/pdd-recommend"):
+            try:
+                q = json.loads(body or "{}")
+                self._json(200, pdd.recommend(int(q.get("page", 1)), int(q.get("page_size", 10))))
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
         elif self.path.startswith("/pdd-search"):
             try:
                 q = json.loads(body or "{}")
@@ -99,6 +105,8 @@ class H(BaseHTTPRequestHandler):
                 q = json.loads(body or "{}")
                 if q.get("platform", "pdd") != "pdd":
                     self._json(400, {"error": "only pdd for now"})
+                elif q.get("goods_sign"):
+                    self._json(200, pdd.convert_goods_sign(q["goods_sign"]))
                 elif q.get("goods_id"):
                     self._json(200, pdd.convert_goods(q["goods_id"]))
                 elif q.get("url"):
