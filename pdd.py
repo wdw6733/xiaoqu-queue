@@ -53,10 +53,11 @@ def unwrap(resp):
 def authority():
     """查主 PID 的备案/授权状态"""
     return unwrap(call("pdd.ddk.member.authority.query",
-                       {"pid_list": json.dumps([PID]), "custom_parameters": CUSTOM}))
+                       {"pid": PID, "pid_list": json.dumps([PID]), "custom_parameters": CUSTOM}))
 
 
-def search(keyword, page=1, page_size=5):
+def search(keyword, page=1, page_size=10):
+    page_size = max(10, min(100, int(page_size)))  # 平台要求 10–100
     return unwrap(call("pdd.ddk.goods.search",
                        {"keyword": keyword, "pid": PID, "custom_parameters": CUSTOM,
                         "page": str(page), "page_size": str(page_size),
