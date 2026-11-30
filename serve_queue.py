@@ -10,6 +10,7 @@ build: 2026-11-30 v3（media-bind 路由）
 import json
 import os
 import re
+import urllib.parse
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -107,6 +108,58 @@ class H(BaseHTTPRequestHandler):
             self._json(200, {"entries": _load_raw_queue()})
         elif self.path.startswith("/pdd-authority"):
             self._json(200, pdd.authority())
+        elif self.path.startswith("/stats-daily"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            dstr = (q.get("date") or [datetime.now(CN).date().isoformat()])[0]
+            try:
+                d = date.fromisoformat(dstr)
+            except Exception:
+                self._json(400, {"error": "bad date"})
+                return
+            f = queue_path(d)
+            entries = []
+            if f.exists():
+                try:
+                    entries = json.loads(f.read_text(encoding="utf-8"))
+                except Exception:
+                    entries = []
+            if not isinstance(entries, list):
+                entries = []
+            pub = {"pdd": 0, "jd": 0, "deal": 0, "total": 0}
+            for e in entries:
+                k = e.get("key", "")
+                pub["total"] += 1
+                if k.startswith("jd-") or k.startswith("dealjd-"):
+                    pub["jd"] += 1
+                elif k.startswith("deal-"):
+                    pub["deal"] += 1
+                elif k.startswith("pdd-"):
+                    pub["pdd"] += 1
+            keys = {e.get("key") for e in entries}
+            sent = 0
+            lf = DATA / "sender.log"
+            if lf.exists():
+                for line in lf.read_text(encoding="utf-8").splitlines():
+                    try:
+                        j = json.loads(line)
+                    except Exception:
+                        continue
+                    if j.get("status") != "sent" or not j.get("at") or j.get("id") not in keys:
+                        continue
+                    try:
+                        at = datetime.fromisoformat(str(j["at"]).replace("Z", "+00:00"))
+                        if at.astimezone(CN).date() == d:
+                            sent += 1
+                    except Exception:
+                        continue
+            try:
+                jo = jd.orders_for_day(dstr)
+            except Exception as ex:
+                jo = {"ok": False, "error": str(ex)[:120]}
+            self._json(200, {"date": dstr, "published": pub, "sent": sent,
+                             "jd_orders": jo,
+                             "pdd_orders": {"ok": False,
+                                            "error": "订单接口未授权(10017)，待在拼多多开放平台给应用加订单查询权限"}})
         else:
             self._json(404, {"error": "not found"})
 
