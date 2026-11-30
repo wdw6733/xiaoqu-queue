@@ -202,6 +202,25 @@ class H(BaseHTTPRequestHandler):
                 self._json(200, pdd.picks(int(q.get("limit", 10))))
             except Exception as ex:
                 self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/jd-picks"):
+            try:
+                q = json.loads(body or "{}")
+                self._json(200, jd.picks(int(q.get("limit", 10))))
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
+        elif self.path.startswith("/jd-publish"):
+            try:
+                q = json.loads(body or "{}")
+                res = jd.publish(int(q.get("limit", 3)))
+                raw = _load_raw_queue()
+                have = {e.get("key") for e in raw}
+                added = [e for e in res["entries"] if e.get("key") not in have]
+                raw.extend(added)
+                queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+                self._json(200, {"saved": len(added), "total": len(raw),
+                                 "titles": [e["title"][:24] for e in added]})
+            except Exception as ex:
+                self._json(400, {"error": str(ex)})
         elif self.path.startswith("/convert"):
             try:
                 q = json.loads(body or "{}")
