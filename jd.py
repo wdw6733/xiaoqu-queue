@@ -320,11 +320,16 @@ def make_copy(p, short_url):
 
 
 def publish(limit=3):
-    """京东选品 → 转链 → 文案 → 队列条目（与 /pdd-publish 同构）。"""
-    r = picks(max(limit * 3, 10))
+    """京东选品 → 价格带配比挑（与拼多多共享当日累计）→ 转链 → 文案 → 队列条目。"""
+    import pdd
+    r = picks(max(limit * 6, 30))
+    pool = r.get("picks") or []
+    chosen = pdd._mix_plan(pool, limit)
+    chosen_ids = {id(c) for c in chosen}
+    order = chosen + [c for c in pool if id(c) not in chosen_ids and c["final"] <= 100]
     entries = []
     used = []
-    for p in r.get("picks") or []:
+    for p in order:
         if len(entries) >= limit:
             break
         if not p.get("image_url"):
@@ -345,6 +350,7 @@ def publish(limit=3):
                         "convert_status": "jd-live", "needs_price_check": False,
                         "copy": make_copy(p, short), "image_url": p.get("image_url", "")})
         used.append("jd-" + p["sku_id"])
+        pdd._mix_record(p["final"])
     if used:
         import pdd
         from datetime import datetime, timedelta, timezone
