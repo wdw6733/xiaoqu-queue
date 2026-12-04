@@ -66,6 +66,32 @@ def _sent_today():
     return n
 
 
+SEND_GAP_MIN = 20  # 发布节奏（2026-12-04 用户定：20 分钟一条，不要太频繁）
+
+
+def _stagger(raw, new_entries):
+    """给新入队条目排 sendAt：接在今日已有最晚 sendAt 之后、每条间隔 20 分钟；
+    没有未来排期时第一条立即发。sendAt 必须整秒（手机端 Rhino 解析不了小数秒）。"""
+    if not new_entries:
+        return
+    now = datetime.now(CN).replace(microsecond=0)
+    base = now
+    for e in raw:
+        s = e.get("sendAt")
+        if s:
+            try:
+                t = datetime.fromisoformat(re.sub(r"\.\d+", "", str(s)))
+                if t > base:
+                    base = t
+            except Exception:
+                continue
+    t = base
+    for i, e in enumerate(new_entries):
+        if i > 0 or t > now:
+            t = t + timedelta(minutes=SEND_GAP_MIN)
+        e["sendAt"] = t.isoformat()
+
+
 def to_items(raw, day):
     items = []
     for e in raw if isinstance(raw, list) else []:
@@ -222,6 +248,7 @@ class H(BaseHTTPRequestHandler):
                 raw = _load_raw_queue()
                 have = {e.get("key") for e in raw}
                 added = [e for e in res["entries"] if e.get("key") not in have]
+                _stagger(raw, added)
                 raw.extend(added)
                 queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
                 self._json(200, {"saved": len(added), "total": len(raw),
@@ -245,6 +272,7 @@ class H(BaseHTTPRequestHandler):
                         queued_signs.add(k.split("-", 1)[1])
                 new_entries, report = pdd.merge_deals(
                     items, queued_signs, _sent_today(), len(raw), max_new=min(3, allow))
+                existing = list(raw)
                 raw.extend(new_entries)
                 # 京东版合并（2026-11-30 19:14 用户要求）：同一批羊毛命中再去京东找同款，
                 # 与拼多多合并共享单次 ≤3、合并日 ≤8 的额度。
@@ -255,6 +283,7 @@ class H(BaseHTTPRequestHandler):
                     jd_entries, jd_report = jd.merge_deals_jd(
                         items, queued_keys, _sent_today(), len(raw), max_new=room)
                     raw.extend(jd_entries)
+                _stagger(existing, new_entries + jd_entries)
                 queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
                 self._json(200, {"ok": True, "added": len(new_entries) + len(jd_entries),
                                  "total": len(raw), "report": report, "jd_report": jd_report})
@@ -279,6 +308,7 @@ class H(BaseHTTPRequestHandler):
                 raw = _load_raw_queue()
                 have = {e.get("key") for e in raw}
                 added = [e for e in res["entries"] if e.get("key") not in have]
+                _stagger(raw, added)
                 raw.extend(added)
                 queue_path().write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
                 self._json(200, {"saved": len(added), "total": len(raw),
