@@ -466,12 +466,74 @@ def make_copy(p, short_url):
     return "\n".join(lines)
 
 
+# ---------- 价格带配比（2026-12-04 用户定：≤50 占 80%、50–100 占 20%） ----------
+# 双平台 publish 共享当日累计（publish-mix.json），每批按累计缺口挑带，
+# 不是每批硬凑——小批量下配比靠全天累计拉齐。>100 无份额，不进 publish。
+# 羊毛合并不计入（命中驱动、量小且天然偏低价）。
+
+def _mix_path():
+    import os
+    return os.path.join(os.environ.get("DATA_DIR", "/data"), "publish-mix.json")
+
+
+def _mix_load():
+    from datetime import datetime, timedelta, timezone
+    today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+    try:
+        with open(_mix_path(), encoding="utf-8") as f:
+            m = json.load(f)
+        if m.get("date") == today:
+            return m
+    except Exception:
+        pass
+    return {"date": today, "low": 0, "high": 0}
+
+
+def _mix_record(final):
+    if final > 100:
+        return
+    m = _mix_load()
+    if final <= 50:
+        m["low"] += 1
+    else:
+        m["high"] += 1
+    try:
+        with open(_mix_path(), "w", encoding="utf-8") as f:
+            json.dump(m, f)
+    except Exception:
+        pass
+
+
+def _mix_plan(cands, limit):
+    """cands 已按分数排序：按当日累计配比挑 limit 件（low≤50 / high 50–100），
+    一边不够用另一边补满，>100 直接排除。返回挑选序（仍按分数排）。"""
+    m = _mix_load()
+    low = [c for c in cands if c["final"] <= 50]
+    high = [c for c in cands if 50 < c["final"] <= 100]
+    want_low = int(round(0.8 * (m["low"] + m["high"] + limit))) - m["low"]
+    want_low = max(0, min(limit, want_low))
+    take_low = low[:want_low]
+    take_high = high[:limit - len(take_low)]
+    take = take_low + take_high
+    if len(take) < limit:
+        rest = low[len(take_low):] + high[len(take_high):]
+        take += rest[:limit - len(take)]
+    take.sort(key=lambda c: -c["score"])
+    return take
+
+
 def publish(limit=3):
-    """选品 → 转链 → 新文案 → 队列条目（服务端一键发布）。"""
-    r = picks(limit)
+    """选品 → 按价格带配比挑 → 转链 → 新文案 → 队列条目（服务端一键发布）。"""
+    r = picks(max(limit * 6, 30))
+    pool = r.get("picks") or []
+    chosen = _mix_plan(pool, limit)
+    chosen_ids = {id(c) for c in chosen}
+    order = chosen + [c for c in pool if id(c) not in chosen_ids and c["final"] <= 100]
     entries = []
     used_signs = []
-    for p in r.get("picks") or []:
+    for p in order:
+        if len(entries) >= limit:
+            break
         try:
             cv = convert_goods_sign(p["goods_sign"])
         except Exception:
@@ -487,6 +549,7 @@ def publish(limit=3):
                         "convert_status": "pdd-live", "needs_price_check": False,
                         "copy": make_copy(p, short), "image_url": p.get("image_url", "")})
         used_signs.append(p["goods_sign"])
+        _mix_record(p["final"])
     if used_signs:
         from datetime import datetime, timedelta, timezone
         signs_record(used_signs, datetime.now(timezone(timedelta(hours=8))).date().isoformat())
